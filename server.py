@@ -423,7 +423,7 @@ Return ONLY valid JSON with this exact schema:
     "implants": ["short phrase"],
     "ebl": "string or null",
     "complications": "string or null",
-    "specimens": ["short phrase"]
+    "specimens": ["ONLY tissue explicitly said to be sent to pathology/culture; empty list if not said"]
   }},
   "patient_info": {{
     "name_mentioned": "string or null",
@@ -487,7 +487,7 @@ Return ONLY valid JSON with this exact schema:
     "implants": ["short phrase"],
     "ebl": "string or null",
     "complications": "string or null",
-    "specimens": ["short phrase"]
+    "specimens": ["ONLY tissue explicitly said to be sent to pathology/culture; empty list if not said"]
   }},
   "patient_info": {{
     "name_mentioned": "string or null",
