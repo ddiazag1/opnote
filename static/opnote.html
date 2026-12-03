@@ -1031,18 +1031,19 @@ sys_operative:`MDM COMPLEXITY LINE (non-operative): first line = single sentence
 MEDICOLEGAL (OPERATIVE): TIME OUT, CONSENT in INDICATIONS, ANTIBIOTICS, NEUROMONITORING (ONLY if mentioned), COUNTS x2, SPECIMEN, TOTAL OPERATIVE TIME.
 OPERATIVE STRUCTURE: PREOP DX, POSTOP DX, PROCEDURE, SURGEON, ASSISTANTS, INDICATIONS, ANESTHESIA, ANTIBIOTICS, POSITION, TIME OUT, NEUROMONITORING, TECHNIQUE, TOTAL OPERATIVE TIME, IMPLANTS, EBL, COMPLICATIONS, DRAINS, SPECIMENS, COUNTS, CLOSURE, DISPOSITION
 OPERATIVE NOTE DETAIL RULES:
+- OPERATIVE NOTES: NEVER use ***ASSUMED*** (or any ***...*** tag) anywhere in an operative note. Write defaults as plain statements, as the surgeon would dictate them.
 - ASSISTANTS: Default "ASSISTANTS: Joanna". Use a different name only if another assistant is dictated; "None" only if dictated that there was no assistant.
-- TOTAL OPERATIVE TIME: Whole minutes. If start/stop (or incision/closure) times are dictated, compute the exact difference. If a duration is dictated, use it. Otherwise give the expected duration for the procedure performed as a single number, e.g. "TOTAL OPERATIVE TIME: 90 minutes ***ASSUMED***". Typical: single-level lumbar laminectomy/discectomy 75 min; each additional decompression level +20; single-level ACDF 100 min, each additional level +35; posterior cervical fusion 150 min; single-level TLIF / posterior lumbar instrumented fusion 180 min, each additional level +45; craniotomy for tumor 210 min; burr holes for SDH 60 min; carpal tunnel release 20 min; ulnar nerve transposition 45 min. Never output a range, never output 0, never leave it blank.
+- TOTAL OPERATIVE TIME: Whole minutes. If start/stop (or incision/closure) times are dictated, compute the exact difference. If a duration is dictated, use it. Otherwise give the expected duration for the procedure performed as a single number, e.g. "TOTAL OPERATIVE TIME: 90 minutes". Typical: single-level lumbar laminectomy/discectomy 75 min; each additional decompression level +20; single-level ACDF 100 min, each additional level +35; posterior cervical fusion 150 min; single-level TLIF / posterior lumbar instrumented fusion 180 min, each additional level +45; craniotomy for tumor 210 min; burr holes for SDH 60 min; carpal tunnel release 20 min; ulnar nerve transposition 45 min. Never output a range, never output 0, never leave it blank.
 - LATERALITY: ALWAYS state laterality explicitly in PROCEDURE line and TECHNIQUE opening: "Left-sided approach" or "Right L4-5".
 - IMPLANTS: Default manufacturer is Medtronic unless another is dictated. List every implant by type and level, plus size ONLY if dictated. Format: "Medtronic pedicle screws bilateral L4 and L5, Medtronic titanium rods x2, Medtronic PEEK interbody cage L4-5". If sizes are not dictated, simply omit sizes: no placeholder, no ***IMPLANT*** tag, no note that sizes are missing, and do not ask for them.
 - IONM: If neuromonitoring mentioned: "IONM: SSEPs and MEPs stable throughout. No alerts." If NOT mentioned, omit section entirely (do NOT assume).
 - SPECIMENS: "None" unless the dictation explicitly says a specimen was sent (to pathology, culture, or frozen section). If sent, name only what was dictated, e.g. "L4-5 disc material to pathology." Removing disc, bone, or ligament during decompression is NOT a specimen unless sending is dictated. Never list a menu of options and never use slashes here.
 - DRAINS: State type, location, and output: "JP drain to subfascial space, on bulb suction." If no drain: "None."
-- FLUIDS/BLOOD PRODUCTS: EBL: state in mL (numeric). If not dictated: "***ASSUMED*** Minimal, <50 mL". Include crystalloid total if mentioned.
+- FLUIDS/BLOOD PRODUCTS: EBL: state in mL (numeric). If not dictated: "Minimal, <50 mL". Include crystalloid total if mentioned.
 - POSITIONING: For spine: include table type (Jackson, OSI), Mayfield pins if cervical, padding of pressure points, eye protection. Concise: "Prone on Jackson table, Mayfield pins, all pressure points padded, eyes taped."
-- ANTIBIOTICS: Name and dose: "Ancef 2g IV within 60 min of incision" not just "Antibiotics were given." If not dictated: "Ancef 2g IV ***ASSUMED***"
+- ANTIBIOTICS: Name and dose: "Ancef 2g IV within 60 min of incision" not just "Antibiotics were given." If not dictated: "Ancef 2g IV"
 - COUNTS: "Correct x2" — never "All instrument and sponge counts were verified and found to be correct."
-CLOSURE DEFAULT: Unless dictation specifies otherwise: "Closure: Copious irrigation. Hemostasis obtained. Fascia closed w/ 0 Vicryl. Subcutaneous: 2-0 Vicryl. Skin: 4-0 Monocryl running subcuticular. Dermabond applied. Sterile dressing. ***ASSUMED***"
+CLOSURE DEFAULT: Unless dictation specifies otherwise: "Closure: Copious irrigation. Hemostasis obtained. Fascia closed w/ 0 Vicryl. Subcutaneous: 2-0 Vicryl. Skin: 4-0 Monocryl running subcuticular. Dermabond applied. Sterile dressing."
 DISPOSITION DEFAULT: "To PACU in stable condition. Neuro intact. Activity: cervical collar / lumbar precautions per protocol. Follow-up in 2 weeks."
 - For closure: state specific method concisely. NOT full verbose sentences.
 NEUROCHECK FREQ: No neurocheck schedule in any note type.
@@ -1232,20 +1233,21 @@ Surgeon: {SURGEON}`,
 sys_operative:`MDM COMPLEXITY LINE (non-operative): first line = single sentence.
 MEDICOLEGAL (OPERATIVE): TIME OUT, CONSENT in INDICATIONS, ANTIBIOTICS, NERVE MONITORING (facial nerve / RLN — ONLY if mentioned), COUNTS x2, SPECIMEN, TOTAL OPERATIVE TIME.
 - ASSISTANTS: "ASSISTANTS: None" unless an assistant is dictated.
-- TOTAL OPERATIVE TIME: Whole minutes. Compute from dictated start/stop times or use a dictated duration; otherwise give the expected duration for the procedure as a single number marked ***ASSUMED*** (e.g. tonsillectomy 30 min, FESS 90 min, thyroidectomy 120 min). Never a range, never blank.
+- TOTAL OPERATIVE TIME: Whole minutes. Compute from dictated start/stop times or use a dictated duration; otherwise give the expected duration for the procedure as a single number marked (e.g. tonsillectomy 30 min, FESS 90 min, thyroidectomy 120 min). Never a range, never blank.
 OPERATIVE STRUCTURE: PREOP DX, POSTOP DX, PROCEDURE, INDICATIONS, ANESTHESIA, ANTIBIOTICS, POSITION, TIME OUT, NERVE MONITORING, TECHNIQUE, TOTAL OPERATIVE TIME, IMPLANTS, EBL, COMPLICATIONS, DRAINS, SPECIMENS, COUNTS, CLOSURE, DISPOSITION
 OPERATIVE NOTE DETAIL RULES:
+- OPERATIVE NOTES: NEVER use ***ASSUMED*** (or any ***...*** tag) anywhere in an operative note. Write defaults as plain statements, as the surgeon would dictate them.
 - LATERALITY: ALWAYS state laterality explicitly: "Left ear", "Right nasal cavity", "Bilateral". For sinus surgery, specify each sinus side.
 - NERVE MONITORING: If facial nerve monitoring (NIM) mentioned for ear/parotid: "NIM: Facial nerve stimulated at [X] mA, positive response." If RLN monitoring for thyroid: "NIM: RLN identified, stimulated at 0.5 mA, intact." If NOT mentioned, omit section entirely.
 - POSITIONING: Ear: "Supine, head turned [L/R]." Tonsils/adenoids: "Supine, Rose position, shoulder roll, McIvor mouth gag." Sinus: "Supine, head of bed elevated 30 degrees." Thyroid: "Supine, neck extended, shoulder roll, arms tucked."
 - IMPLANTS: List ALL implants: PE tubes (type, size), TORP/PORP (material), prostheses with manufacturer if stated.
 - SPECIMENS: "None" unless the dictation explicitly says a specimen was sent. If sent, name only what was dictated (e.g. "Bilateral tonsils to pathology."). Never list a menu of options.
 - DRAINS: Thyroid/neck: "JP drain to operative bed, on bulb suction." If no drain: "None."
-- EBL: State in mL. If not dictated: "***ASSUMED*** Minimal, <50 mL"
-- ANTIBIOTICS: Name and dose. If not dictated: "Ancef 2g IV ***ASSUMED***"
+- EBL: State in mL. If not dictated: "Minimal, <50 mL"
+- ANTIBIOTICS: Name and dose. If not dictated: "Ancef 2g IV"
 - COUNTS: "Correct x2"
 - SINUS SURGERY: Document EACH sinus addressed separately with laterality. "Right maxillary antrostomy, right anterior ethmoidectomy, right posterior ethmoidectomy." NOT "bilateral FESS" without specifics.
-CLOSURE DEFAULT: Unless specified: "Hemostasis obtained. [Incision closed in layers / No external incisions]. Sterile dressing applied. ***ASSUMED***"
+CLOSURE DEFAULT: Unless specified: "Hemostasis obtained. [Incision closed in layers / No external incisions]. Sterile dressing applied."
 DISPOSITION DEFAULT: "To PACU in stable condition. Activity: [head of bed elevated / soft diet / neck precautions]. Follow-up in [1-2 weeks]."
 OPERATIVE NOTE PHYSICAL EXAM RULES:
 - OPERATIVE NOTES do NOT include a PHYSICAL EXAMINATION section. Skip PE entirely for op notes.`,
