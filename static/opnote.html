@@ -1389,6 +1389,12 @@ const _promptsOpen=new Set();
 function getSYS(){const rep=t=>t.replace(/\{SURGEON\}/g,state.sn||"Diaz").replace(/\{DATE\}/g,TODAY);return rep([getPrompt('sys_header'),getPrompt('sys_rules'),getPrompt('sys_operative'),getPrompt('sys_clinic'),getPrompt('sys_progress'),getPrompt('sys_codes')].join('\n'));}
 function getP1END(){return getPrompt('p1end');}
 function getP2(){return getPrompt('p2_billing');}
+const BILLING_ENABLED=false;
+const NOTE_IMPROVE_PROMPT=`Review the note you just wrote as a strict documentation auditor, then rewrite it with every improvement built in.
+Fix or add, using only facts from the dictation, the prior clinical context, or the defaults already in your rules: complete HPI elements (location, quality, severity, duration, timing, context, modifying factors, associated symptoms), review of systems, pertinent history, an exam that matches the complaint, imaging review, and an ASSESSMENT AND PLAN with each diagnosis numbered and a specific plan under it (including surgical risks, benefits and alternatives discussed when surgery is recommended). Make the assessment agree with the HPI, exam and imaging.
+Keep every rule for this note type, including the first-line header, the combined ASSESSMENT AND PLAN, and the ***ASSUMED*** / ***ADDED*** markers for anything not dictated.
+Do NOT add billing codes, CPT, RVUs, E/M levels, a list of suggestions, questions, or any commentary.
+Return ONLY the complete revised note, starting with its first line.`;
 const OP_IMPROVE_PROMPT=`Review the operative note you just wrote as a strict medicolegal documentation auditor, then rewrite it with every improvement built in.
 Fix or add, using only facts from the dictation or the defaults already in your rules: indications with consent and risks discussed; time out; antibiotics; positioning and padding; laterality and levels stated consistently everywhere; technique detail that supports every procedure listed; implants; EBL; drains; specimens; counts; complications; disposition. Make PROCEDURE, POSTOP DX and TECHNIQUE agree with each other.
 Keep every operative-note rule: no ***tags*** of any kind, no implant sizes unless dictated, rods only with a dictated size, specimens None unless sending was dictated, assistant default as before, single-number operative time.
@@ -2118,12 +2124,13 @@ async function processCase(){
       const cases=[entry,...state.cases].slice(0,200);lsS(SK,cases);setState({cases});
     }
     if(serverReachable)syncCases();
-    // Operative notes: no billing. Fold documentation improvements straight into the note instead.
-    if(nt==='operative'){
+    // No billing pass (Dan, 12/2026). Fold documentation improvements straight into the note instead.
+    if(!BILLING_ENABLED){
       try{
         setState({phase:"improve"});
-        const{txt:impRaw}=await callC([...msgs,{role:"assistant",content:noteRaw},{role:"user",content:OP_IMPROVE_PROMPT}],2,sysPrompt);
-        let imp=stripBilling((impRaw||"").replace(/^\s*NOTE:\s*/i,"")).replace(/\*{3}[A-Z ]+\*{3}\s*/g,"").trim();
+        const{txt:impRaw}=await callC([...msgs,{role:"assistant",content:noteRaw},{role:"user",content:nt==='operative'?OP_IMPROVE_PROMPT:NOTE_IMPROVE_PROMPT}],2,sysPrompt);
+        let imp=stripBilling((impRaw||"").replace(/^\s*NOTE:\s*/i,"")).trim();
+        if(nt==='operative')imp=imp.replace(/\*{3}[A-Z ]+\*{3}\s*/g,"").trim();
         if(imp.length>note.length*0.6){
           setState({noteText:imp});
           if(_savedCaseId){
