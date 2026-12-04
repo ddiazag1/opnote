@@ -1389,6 +1389,11 @@ const _promptsOpen=new Set();
 function getSYS(){const rep=t=>t.replace(/\{SURGEON\}/g,state.sn||"Diaz").replace(/\{DATE\}/g,TODAY);return rep([getPrompt('sys_header'),getPrompt('sys_rules'),getPrompt('sys_operative'),getPrompt('sys_clinic'),getPrompt('sys_progress'),getPrompt('sys_codes')].join('\n'));}
 function getP1END(){return getPrompt('p1end');}
 function getP2(){return getPrompt('p2_billing');}
+const OP_IMPROVE_PROMPT=`Review the operative note you just wrote as a strict medicolegal documentation auditor, then rewrite it with every improvement built in.
+Fix or add, using only facts from the dictation or the defaults already in your rules: indications with consent and risks discussed; time out; antibiotics; positioning and padding; laterality and levels stated consistently everywhere; technique detail that supports every procedure listed; implants; EBL; drains; specimens; counts; complications; disposition. Make PROCEDURE, POSTOP DX and TECHNIQUE agree with each other.
+Keep every operative-note rule: no ***tags*** of any kind, no implant sizes unless dictated, rods only with a dictated size, specimens None unless sending was dictated, assistant default as before, single-number operative time.
+Do NOT add billing codes, CPT, RVUs, a list of suggestions, questions, brackets, or any commentary.
+Return ONLY the complete revised note, starting with its first line.`;
 
 const SMART_QS={operative:[{q:"Estimated blood loss?",def:"Minimal"},{q:"Was neuromonitoring used?",def:"No neuromonitoring utilized"}],clinic:[],consult:[],progress:[]};
 
@@ -2113,6 +2118,27 @@ async function processCase(){
       const cases=[entry,...state.cases].slice(0,200);lsS(SK,cases);setState({cases});
     }
     if(serverReachable)syncCases();
+    // Operative notes: no billing. Fold documentation improvements straight into the note instead.
+    if(nt==='operative'){
+      try{
+        setState({phase:"improve"});
+        const{txt:impRaw}=await callC([...msgs,{role:"assistant",content:noteRaw},{role:"user",content:OP_IMPROVE_PROMPT}],2,sysPrompt);
+        let imp=stripBilling((impRaw||"").replace(/^\s*NOTE:\s*/i,"")).replace(/\*{3}[A-Z ]+\*{3}\s*/g,"").trim();
+        if(imp.length>note.length*0.6){
+          setState({noteText:imp});
+          if(_savedCaseId){
+            const cases=state.cases.map(c=>{
+              if(c.id!==_savedCaseId)return c;
+              const updatedNotes=[...(c.notes||[])];
+              if(updatedNotes.length>0)updatedNotes[updatedNotes.length-1].note=imp;
+              return stampCase({...c,note:imp,notes:updatedNotes});
+            });
+            lsS(SK,cases);setState({cases});if(serverReachable)syncCases();
+          }
+        }
+        setState({phase:"done"});
+      }catch(ie){setState({err:"Improve pass failed (original note kept): "+ie.message,phase:"done"});}
+    }else{
     // Now run billing and update the saved case when done
     try{
       const{txt:bRaw}=await callC([...msgs,{role:"assistant",content:noteRaw},{role:"user",content:getP2()}],2,sysPrompt);
@@ -2132,6 +2158,7 @@ async function processCase(){
         lsS(SK,cases);setState({cases});
       }
     }catch(be){setState({err:"Billing failed: "+be.message,phase:"done"});}
+    }
     // Case saved — now safe to delete the source audio recording
     if(_pendingAudioDeleteId){try{await deleteAudioRec(_pendingAudioDeleteId);savedAudioRecs=await getAllAudioRecs();_pendingAudioDeleteId=null;}catch{}}
   }catch(e){setState({err:e.message,phase:""});}
@@ -2382,7 +2409,7 @@ function render(){
     if(!state._phaseStart)state._phaseStart=Date.now();
     else{const elapsed=Date.now()-state._phaseStart;if(elapsed>90000){state.phase="";state._phaseStart=null;}else if(elapsed>30000)_phaseWarn=true;}
   }else{state._phaseStart=null;}
-  const ph={note:"Generating note...",billing:"Analyzing billing...",incorporate:"Incorporating...",addend:"Updating...",workup:"Adding workup...",image:"Analyzing image...",verify:"Verifying billing...",checking:"Running auth check..."};
+  const ph={note:"Generating note...",billing:"Analyzing billing...",improve:"Improving note...",incorporate:"Incorporating...",addend:"Updating...",workup:"Adding workup...",image:"Analyzing image...",verify:"Verifying billing...",checking:"Running auth check..."};
   let h="";
 
   // HEADER
