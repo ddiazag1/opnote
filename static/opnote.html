@@ -904,15 +904,15 @@ async function analyzeImage(file,target){
 function pickImage(target){const inp=document.createElement("input");inp.type="file";inp.accept="image/*";inp.onchange=()=>{if(inp.files[0])analyzeImage(inp.files[0],target||"text");};inp.style.cssText="position:fixed;top:-9999px;left:-9999px;opacity:0";document.body.appendChild(inp);setTimeout(()=>{inp.click();},100);setTimeout(()=>{try{inp.remove();}catch{}},120000);}
 
 // ---- HELPERS ----
-function stripAll(t){return(t||"")
-.replace(/```[\s\S]*?```/g,"")
-.replace(/(?<!\*)\*(?!\*)([^*]+)\*(?!\*)/g,"$1")
-.replace(/\*{0,3}\s*ASSUMED FROM HPI\s*\*{0,3}\s*/gi,"")
-.replace(/\*{0,3}\s*ASSUMED\s*\*{0,3}\s*/gi,"")
-.replace(/\*{0,3}\s*IMPLANT\s*\*{0,3}\s*/gi,"")
-.replace(/\*{0,3}\s*ADDED\s*\*{0,3}\s*/gi,"")
-.replace(/\*{0,3}\s*NOT EXAMINED\s*[—–-]\s*DOCUMENT\s*\*{0,3}\s*/gi,"[DOCUMENT]")
-.replace(/\*{1,3}[^*\n]*?\bassumed\b[^*\n]*?\*{1,3}\s*/gi,"")
+// Review markers are always delimited: ***ASSUMED***, *IMPLANT*, [ADDED]. The old patterns made the asterisks
+// optional, so they also matched the bare words: "IMPLANTS:" became "S:" and "implant", "added" and "assumed"
+// vanished from sentences (fixed 12/2026). Never match these words without their delimiters.
+const MARKER_WORDS="ASSUMED FROM HPI|ASSUMED|IMPLANT|ADDED";
+const MARKER_RX=new RegExp("(?:\\*{1,3}[ \\t]*(?:"+MARKER_WORDS+")[ \\t]*\\*{1,3}|\\[(?:"+MARKER_WORDS+")\\])[ \\t]*","gi");
+const NOTEXAM_RX=/(?:\*{1,3}[ \t]*NOT EXAMINED[ \t]*[—–-][ \t]*DOCUMENT[ \t]*\*{1,3}|\[NOT EXAMINED[ \t]*[—–-][ \t]*DOCUMENT\])[ \t]*/gi;
+function stripMarkerTags(t){return(t||"").replace(MARKER_RX,"").replace(NOTEXAM_RX,"[DOCUMENT]").replace(/\*{1,3}[^*\n]*?\bassumed\b[^*\n]*?\*{1,3}[ \t]*/gi,"");}
+function stripAll(t){return stripMarkerTags((t||"").replace(/```[\s\S]*?```/g,""))
+.replace(/(?<!\*)\*(?!\*)([^*\n]+)\*(?!\*)/g,"$1")
 .replace(/\*\*([^*]+)\*\*/g,"$1")
 .replace(/`([^`]+)`/g,"$1")
 .replace(/\[([^\]]+)\]\([^)]+\)/g,"$1")
@@ -920,21 +920,92 @@ function stripAll(t){return(t||"")
 .replace(/(?<![a-zA-Z])_([^_]+)_(?![a-zA-Z])/g,"$1")
 .replace(/~~([^~]+)~~/g,"$1")
 .replace(/^\s*>\s?/gm,"")
-.replace(/#{1,4}\s*/g,"")
-.replace(/---+/g,"")
+.replace(/^[ \t]*#{1,4}[ \t]+/gm,"")
+.replace(/^[ \t]*-{3,}[ \t]*$/gm,"")
 .replace(/\n*Q:\s[^\n]*(?:\nDEFAULT:[^\n]*)*/gi,"")
 .replace(/\n{3,}/g,"\n\n")
 .replace(/  +/g," ");}
-function countMarkers(t){if(!t)return 0;return((t.match(/\*{0,3}\s*(ASSUMED FROM HPI|ASSUMED|IMPLANT|ADDED|NOT EXAMINED\s*[—–-]\s*DOCUMENT)\s*\*{0,3}/gi))||[]).length;}
+function countMarkers(t){if(!t)return 0;return(t.match(MARKER_RX)||[]).length+(t.match(NOTEXAM_RX)||[]).length;}
 function stripMarkers(){
-  state.noteText=state.noteText
-    .replace(/\*{0,3}\s*ASSUMED FROM HPI\s*\*{0,3}\s*/gi,"")
-    .replace(/\*{0,3}\s*ASSUMED\s*\*{0,3}\s*/gi,"")
-    .replace(/\*{0,3}\s*IMPLANT\s*\*{0,3}\s*/gi,"")
-    .replace(/\*{0,3}\s*ADDED\s*\*{0,3}\s*/gi,"")
-    .replace(/\*{0,3}\s*NOT EXAMINED\s*[—–-]\s*DOCUMENT\s*\*{0,3}\s*/gi,"[DOCUMENT]")
-    .replace(/\*{1,3}[^*\n]*?\bassumed\b[^*\n]*?\*{1,3}\s*/gi,"");
+  state.noteText=stripMarkerTags(state.noteText);
   render();
+}
+// ---- OPERATIVE NOTE CLEANUP (Dan, 12/2026) ----
+// Runs in code on every operative note (after each AI pass and on copy to EMR), so it holds even when a
+// prompt has been customized in Settings. Rules: no date-of-surgery line; no placeholder text such as
+// "(manufacturer)" or "sizes not dictated"; implants default to Medtronic; never name a company or brand
+// for an intrathecal pain pump or any stimulator (SCS, DRG, peripheral nerve) or their leads/generator.
+function isOpNote(t){return/(^|\n)[ \t]*(PRE-?OP(?:ERATIVE)?\s+(?:DX|DIAGNOS[IE]S)|POST-?OP(?:ERATIVE)?\s+(?:DX|DIAGNOS[IE]S)|IMPLANTS|TOTAL OPERATIVE TIME|ESTIMATED BLOOD LOSS|EBL)\s*:/i.test(t||"");}
+const OP_SPINE_CO="Medtronic|Stryker|DePuy|Synthes|Globus|NuVasive|Zimmer|Biomet|Orthofix|SeaSpine|Alphatec|ATEC|Spineart|Aesculap|Integra|Codman|K2M|Spinal Elements|Xtant|RTI";
+const OP_DEVICE_CO="Medtronic|Boston Scientific|Abbott(?: Neuromodulation)?|St\\.? ?Jude(?: Medical)?|Nevro|Nuvectra|Saluda(?: Medical)?|Flowonix|Tricumed|Nalu(?: Medical)?|SPR(?: Therapeutics)?|Bioness|Stimwave|Curonix|Intellis|Inceptiv|Vanta|SynchroMed(?: I{1,3})?|Prometra(?: II)?|Ascenda|Proclaim(?: XR| DRG| Plus)?|Eterna|(?:Spectra )?WaveWriter(?: Alpha)?|Senza(?: II| Omnia)?|HFX|Algovita|Axium|StimRouter|Octrode|Penta|CoverEdge|Infinion|Vectris|RestoreSensor|RestoreUltra|RestoreAdvanced|PrimeAdvanced|SureScan(?: MRI)?";
+const OP_DEVICE_RX=/\b(?:intrathecal|pumps?|neurostimulat\w*|stimulators?|stimulation system|spinal cord stim\w*|SCS|DRG|dorsal root ganglion|peripheral nerve stim\w*|PNS|IPG|pulse generator|(?:paddle|percutaneous|octapolar|cylindrical|trial|epidural|SCS|DRG)\s+leads?|lead extensions?|SynchroMed|Prometra|Ascenda)\b/i;
+const _DCO="(?:"+OP_DEVICE_CO+")(?:'s|’s)?(?:[ \\t]*[®™])?";
+const OP_DEVICE_CO_PAREN=new RegExp("[ \\t]*\\((?:manufactured by |made by |by )?"+_DCO+"(?:[ \\t]*,?[ \\t]*"+_DCO+")*\\)","gi");
+const OP_DEVICE_CO_BY=new RegExp(",?[ \\t]*(?:(?:manufactured|made|supplied|produced)[ \\t]+)?\\bby[ \\t]+"+_DCO+"(?:[ \\t]+"+_DCO+")*","gi");
+const OP_DEVICE_CO_WORD=new RegExp("\\b"+_DCO+"(?:[ \\t]+"+_DCO+")*[ \\t]*","gi");
+// In a pump/stimulator case these parts are the device too (a shunt or fusion note keeps its Medtronic catheter etc.).
+const OP_DEVICE_PART_RX=/\b(?:catheters?|leads?|generators?|extensions?|anchors?|battery|reservoir|programmer|charger|pocket)\b/i;
+function stripDeviceCompanies(seg,devNote){
+  if(!OP_DEVICE_RX.test(seg)&&!(devNote&&OP_DEVICE_PART_RX.test(seg)))return seg;
+  const lead=seg.match(/^([ \t]*(?:[A-Z][A-Z /&\-]{2,}:[ \t]*|\d+[.)][ \t]*|-[ \t]+)?)(.?)/);
+  let s=seg.replace(OP_DEVICE_CO_PAREN,"").replace(OP_DEVICE_CO_BY,"").replace(OP_DEVICE_CO_WORD,"");
+  s=s.replace(/\b([Aa]) (?=(?:intrathecal|implantable|implanted|internal|external|epidural|octapolar|IPG|ITB|SCS)\b)/g,"$1n ")
+     .replace(/\b([Aa])n (?=(?:pump|programmable|paddle|percutaneous|rechargeable|non-rechargeable|neurostimulator|spinal|dorsal|peripheral|drug|baclofen|morphine|trial|catheter|generator|pulse|lead|stimulator|battery|new)\b)/g,"$1 ")
+     .replace(/\(\s*\)/g,"").replace(/[ \t]{2,}/g," ").replace(/[ \t]+([,.;:)])/g,"$1").replace(/:,[ \t]*/g,": ").replace(/,(?=[ \t]*[,.;])/g,"");
+  if(lead&&/[A-Z]/.test(lead[2]||"")){const p=lead[1].length;s=s.slice(0,p)+s.charAt(p).toUpperCase()+s.slice(p+1);}
+  return s;
+}
+const PH_CORE="manufacturer|mfr|mfg|brand|vendor|model|sizes?|lot (?:number|#)|serial(?: number| #)?|catalog(?: number| #)?|ref (?:number|#)|part number";
+const PH_WORD=PH_CORE+"|make|company|length|diameter|width|height|device|type|quantity|number|levels?|material|lot|ref";
+const PH_EXACT_RX=new RegExp("[ \\t]*[(\\[][ \\t]*(?:"+PH_WORD+")(?:[ \\t]*(?:/|,|and|or|&)[ \\t]*(?:"+PH_WORD+"))*[ \\t]*[)\\]]","gi");
+const PH_STRONG_RX=/[ \t]*[(\[][^()\[\]\n]{0,80}?\b(?:not[ \t]+(?:dictated|specified|stated|documented|provided|mentioned|available|recorded|given)|tbd|to be (?:confirmed|determined|documented|added|dictated)|if (?:known|applicable|available|dictated|stated|used)|per (?:implant|sticker)[^()\[\]\n]*|see implant[^()\[\]\n]*|fill in|insert|specify|placeholder)\b[^()\[\]\n]{0,80}?[)\]]/gi;
+const PH_CORE_PAREN_RX=new RegExp("[ \\t]*\\(([^()\\n]{0,40})\\)","g");
+const PH_BARE_RX=new RegExp(",?[ \\t]*\\b(?:"+PH_CORE+")[ \\t]+(?:(?:was|were|is|are)[ \\t]+)?(?:not[ \\t]+(?:dictated|specified|stated|documented|provided|recorded|given)|unknown|unspecified|tbd)\\b","gi");
+function stripPlaceholders(t){
+  return t.replace(PH_EXACT_RX,"").replace(PH_STRONG_RX,"")
+    .replace(PH_CORE_PAREN_RX,(m,inner)=>(/\d/.test(inner)||new RegExp("\\b(?:"+OP_SPINE_CO+"|"+OP_DEVICE_CO+")\\b","i").test(inner)||!new RegExp("\\b(?:"+PH_CORE+")\\b","i").test(inner))?m:"")
+    .replace(/^[ \t]*(?:MANUFACTURER|MFR|BRAND|VENDOR|SIZES?|LOT(?: NUMBER)?|MODEL|SERIAL(?: NUMBER)?)[ \t]*:[ \t]*(?:not\b[^\n]*|unknown|n\/a|tbd|none specified|unspecified)?[ \t]*\.?[ \t]*(?:\n|$)/gim,"")
+    .replace(PH_BARE_RX,"")
+    .replace(/\b(?:an?[ \t]+)?(?:unknown|unspecified|unnamed|unidentified)[ \t]+(?:manufacturer|brand|vendor|company)(?:'s)?\b/gi,"Medtronic");
+}
+function stripOpDate(t){
+  return t
+    .replace(/^[ \t]*\**[ \t]*(?:DATE(?:[ \t]+OF[ \t]+(?:SURGERY|PROCEDURES?|OPERATION|SERVICE|OPERATIVE PROCEDURE))?|(?:SURGERY|SURGICAL|OPERATIVE|OPERATION|PROCEDURE|SERVICE)[ \t]+DATE)[ \t]*\**[ \t]*:([^\n]*)(\n|$)/gim,(m,rest,nl)=>{
+      // If the model ran the next header onto the date line, keep that header and what follows it.
+      const h=rest.match(/[ \t]([A-Z][A-Z /&\-]{2,}:.*)$/);return h?h[1]+nl:"";})
+    .replace(/^[ \t]*(?:\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2},?[ \t]+\d{4})[ \t]*(?:\n|$)/gim,"")
+    .replace(/^([ \t]*(?:OPERATIVE|OPERATION|PROCEDURE|BRIEF OPERATIVE)[ \t]+(?:NOTE|REPORT)[^\n]*?)[ \t]*[-—–:,|][ \t]*(?:date[: \t]*)?(?:\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?[ \t]+\d{1,2},?[ \t]+\d{4})[ \t]*$/gim,"$1");
+}
+// Spine hardware on the IMPLANTS line with no company named -> "Medtronic ..." (neurosurgery only).
+const OP_HW_RX=/\b(?:screws?|rods?|cages?|interbody|plates?|spacers?|cross-?links?|connectors?|hooks?|corpectomy|vertebral body replacement|VBR)\b/i;
+const OP_HW_SKIP_RX=/\b(?:graft|allograft|autograft|DBM|BMP|sealant|drains?|sutures?|patch|dural|wax|clips?|none)\b/i;
+const OP_GENERIC_CAPS=/^(?:[LTCS]\d{1,2}(?:-[LTCS]?\d{1,2})?|PEEK|Titanium|Ti|CoCr|Cobalt|Chrome|Bilateral|Bilat|Left|Right|Pedicle|Cortical|Expandable|Static|Lateral|Anterior|Posterior|Interbody|Polyaxial|Monoaxial|Uniplanar|Cannulated|Fenestrated|Cervical|Thoracic|Lumbar|Sacral|Iliac|S2AI|Rod|Rods|Screw|Screws|Cage|Cages|Plate|Plates|Set|Cross|Spacer|Spacers|Hook|Hooks|Connector|Connectors|Lordotic|Hyperlordotic|Transforaminal|TLIF|PLIF|ALIF|XLIF|LLIF|ACDF|Corpectomy|VBR|Medtronic|mm|x\d+|One|Two|Three|Four|Six|Eight)$/;
+function addMedtronicDefault(item){
+  if(typeof getSpec==="function"&&getSpec()==="ENT")return item;
+  if(!OP_HW_RX.test(item)||OP_HW_SKIP_RX.test(item)||OP_DEVICE_RX.test(item))return item;
+  if(new RegExp("\\b(?:"+OP_SPINE_CO+")\\b","i").test(item))return item;
+  const words=(item.match(/\b[A-Z][A-Za-z0-9\-]*\b/g)||[]);
+  if(words.some(w=>!OP_GENERIC_CAPS.test(w)))return item; // some other brand or name was dictated
+  const m=item.match(/^([ \t]*(?:-[ \t]+|\d+[.)][ \t]+)?)(.*)$/);
+  const body=m[2];if(!body)return item;
+  return m[1]+"Medtronic "+(/^[A-Z][a-z]/.test(body)&&!/^(?:PEEK|TLIF|PLIF|ALIF|XLIF|LLIF|ACDF|VBR|S2AI)\b/.test(body)?body.charAt(0).toLowerCase()+body.slice(1):body);
+}
+function cleanOpNote(t){
+  if(!t)return t;
+  let s=stripPlaceholders(stripOpDate(t));
+  // Is this a pump/stimulator case? Judge from the diagnosis/procedure lines, not the whole note.
+  const procTxt=(s.match(/^[ \t]*(?:PRE-?OP\w*|POST-?OP\w*|PROCEDURES?(?:[ \t]+PERFORMED)?|OPERATIONS?|IMPLANTS?)[^:\n]{0,20}:[^\n]*/gim)||[]).join(" ");
+  const devNote=/\b(?:intrathecal|pumps?|neurostimulat\w*|stimulators?|spinal cord stim\w*|SCS|DRG|dorsal root ganglion|peripheral nerve stim\w*|IPG|pulse generator)\b/i.test(procTxt);
+  let inImplants=false;
+  // Company/brand removal for pumps and stimulators: IMPLANTS line item by item, everything else sentence by sentence.
+  s=s.split("\n").map(line=>{
+    const hm=line.match(/^([ \t]*IMPLANTS?[ \t]*:[ \t]*)(.*)$/i);
+    if(hm){inImplants=true;return hm[1]+hm[2].split(/(?<=[,;])[ \t]+/).map(it=>addMedtronicDefault(stripDeviceCompanies(it,devNote))).join(" ");}
+    if(/^[ \t]*[A-Z][A-Z /&\-]{2,}:/.test(line))inImplants=false;
+    if(inImplants&&/^[ \t]*(?:-[ \t]+|\d+[.)][ \t]+)/.test(line))return addMedtronicDefault(stripDeviceCompanies(line,devNote));
+    return line.split(/(?<!\b(?:St|Dr|vs|Mr|Ms|Mrs|approx|No)\.)(?<=[.;!?])[ \t]+(?=[A-Z0-9])/).map(x=>stripDeviceCompanies(x,devNote)).join(" ");
+  }).join("\n");
+  return s.replace(/[ \t]+$/gm,"").replace(/\n{3,}/g,"\n\n").replace(/^\n+/,"");
 }
 function stripBilling(t){return(t||"").replace(/\n*PRE-?AUTHORIZATION[:\s][\s\S]*$/i,"").replace(/\n*GAPS(?:\s+IN\s+DOCUMENTATION)?[:\s][\s\S]*$/i,"").replace(/\n*BILLING ANALYSIS:[\s\S]*$/i,"").replace(/\n*PRIMARY PROCEDURES:[\s\S]*$/i,"").replace(/\n*RED FLAG[:\s][\s\S]*$/i,"").replace(/\n*DENIAL RISK[:\s][\s\S]*$/i,"").replace(/\n*CODES:[\s\S]*$/i,"").replace(/\n*IMPACT:\s*(HIGH|MED|LOW)[\s\S]*$/i,"").replace(/\n*Q:\s[^\n]*(?:\nDEFAULT:[^\n]*)*/gi,"").trim();}
 function dedupNote(t){if(!t)return t;const headers=["PREOPERATIVE DIAGNOSIS","POSTOPERATIVE DIAGNOSIS","PROCEDURE","INDICATIONS","TECHNIQUE","ASSESSMENT AND PLAN","HISTORY OF PRESENT ILLNESS","PHYSICAL EXAMINATION","DISPOSITION"];let out=t;headers.forEach(h=>{const rx=new RegExp("(^|\\n)("+h+"[:\\s])","gi");const matches=[...out.matchAll(rx)];if(matches.length>1){out=out.slice(0,matches[0].index)+out.slice(matches[1].index);}});return out.trim();}
@@ -964,7 +1035,7 @@ function parseBillFull(raw){
 }
 function mdmLevel(codes){if(!codes)return"";const m=codes.match(/99(2[01]\d|2[1-5]\d)/);if(!m)return"";const c=parseInt(m[0]);if([99211,99212,99202,99252].includes(c))return"STRAIGHTFORWARD COMPLEXITY";if([99213,99203,99253].includes(c))return"LOW COMPLEXITY";if([99214,99204,99254].includes(c))return"MODERATE COMPLEXITY";if([99215,99205,99255].includes(c))return"HIGH COMPLEXITY";return"";}
 function injectMDM(noteText,codes,nt){if(!noteText||!codes)return noteText;if(nt==="clinic")return noteText;if(nt!=="consult")return noteText;const lvl=mdmLevel(codes);if(!lvl)return noteText;const out=noteText.replace(/((?:CONSULTATION|CONSULT)\s*(?:NOTE)?)\s*([:\-—.]?\s*)/i,(m,header)=>header+" — "+lvl+"\n");return out!==noteText?out:lvl+"\n"+noteText;}
-function formatEMR(t){var s=stripAll(stripBilling(t));s=s.replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,'"').replace(/\u2026/g,"...").replace(/[\u2013\u2014]/g,"-");s=s.replace(/\.\s+(HEENT|Cardiovascular|Pulmonary|Neurological|Musculoskeletal|Psychiatric|Gastrointestinal|Genitourinary|Skin|Extremities|General|Cranial|Gait|Motor|Sensory|Reflexes|DTRs|Cranial Nerves|Cerebellar|Station|Mental Status|GCS|Rectal|Perianal|Upper Extremity|Lower Extremity|Cervical|Thoracic|Lumbar|Sacral)(?=[\s:.])/g,".\n$1");s=s.replace(/\s+(TOTAL OPERATIVE TIME|ESTIMATED BLOOD LOSS|EBL|COMPLICATIONS|DRAINS|SPECIMENS|COUNTS|CLOSURE|DISPOSITION|IMPLANTS|ANESTHESIA|ANTIBIOTICS|POSITION|TIME OUT|NEUROMONITORING|TECHNIQUE|PREOP DIAGNOSIS|POSTOP DIAGNOSIS|PROCEDURE|INDICATIONS|SURGEON|ASSISTANTS|FINDINGS|FLUIDS|BLOOD PRODUCTS|CRYSTALLOIDS|DVT PROPHYLAXIS|POSITIONING|LATERALITY|INTRAOPERATIVE IMAGING|FLUOROSCOPY|NAVIGATION)(\s*:)/g,"\n$1$2");s=s.replace(/\n(?=[A-Z][A-Z /&\-]{2,}:)/g,"\n\n");s=s.replace(/\.?\s+(?=(ASSESSMENT(?:\s+AND\s+PLAN)?|IMPRESSION(?:\s+AND\s+PLAN)?|HISTORY OF PRESENT ILLNESS|REVIEW OF SYSTEMS|ROS|PAST MEDICAL|PAST SURGICAL|PHYSICAL EXAMINATION|PLAN|DISPOSITION|PRECAUTIONS)\s*:)/gi,"\n\n");s=s.replace(/\n{3,}/g,"\n\n");s=s.replace(/ +$/gm,"");s=s.replace(/  +/g," ");return s.trim();}
+function formatEMR(t){var s=stripAll(stripBilling(t));var op=isOpNote(s);if(op)s=cleanOpNote(s);s=s.replace(/[\u2018\u2019]/g,"'").replace(/[\u201C\u201D]/g,'"').replace(/\u2026/g,"...").replace(/[\u2013\u2014]/g,"-");if(!op)s=s.replace(/\.\s+(HEENT|Cardiovascular|Pulmonary|Neurological|Musculoskeletal|Psychiatric|Gastrointestinal|Genitourinary|Skin|Extremities|General|Cranial|Gait|Motor|Sensory|Reflexes|DTRs|Cranial Nerves|Cerebellar|Station|Mental Status|GCS|Rectal|Perianal|Upper Extremity|Lower Extremity|Cervical|Thoracic|Lumbar|Sacral)(?=[\s:.])/g,".\n$1");s=s.replace(/(?<!\b(?:OF|FOR|AND|THE|TO|IN|ASSISTANT|CO|PRIMARY|ATTENDING|OPERATIVE|INTRAOPERATIVE|POSTOPERATIVE|SURGICAL|ADDITIONAL|SECONDARY|PLANNED|PATIENT|SPONGE|NEEDLE|INSTRUMENT|WOUND|SKIN|FASCIAL))\s+(TOTAL OPERATIVE TIME|ESTIMATED BLOOD LOSS|EBL|COMPLICATIONS|DRAINS|SPECIMENS|COUNTS|CLOSURE|DISPOSITION|IMPLANTS|ANESTHESIA|ANTIBIOTICS|POSITION|TIME OUT|NEUROMONITORING|TECHNIQUE|PREOP DIAGNOSIS|POSTOP DIAGNOSIS|PROCEDURE|INDICATIONS|SURGEON|ASSISTANTS|FINDINGS|FLUIDS|BLOOD PRODUCTS|CRYSTALLOIDS|DVT PROPHYLAXIS|POSITIONING|LATERALITY|INTRAOPERATIVE IMAGING|FLUOROSCOPY|NAVIGATION)(\s*:)/g,"\n$1$2");s=s.replace(/\n(?=[A-Z][A-Z /&\-]{2,}:)/g,"\n\n");s=s.replace(/(\.?)\s+(?=(ASSESSMENT(?:\s+AND\s+PLAN)?|IMPRESSION(?:\s+AND\s+PLAN)?|HISTORY OF PRESENT ILLNESS|REVIEW OF SYSTEMS|ROS|PAST MEDICAL|PAST SURGICAL|PHYSICAL EXAMINATION|PLAN|DISPOSITION|PRECAUTIONS)\s*:)/gi,"$1\n\n");s=s.replace(/\n{3,}/g,"\n\n");s=s.replace(/ +$/gm,"");s=s.replace(/  +/g," ");return s.trim();}
 function copyHTML(t,bid){const txt=formatEMR(phiRehydrate(t));const lines=txt.split("\n");let html="",plain="";lines.forEach(ln=>{const tr=ln.trim();if(/^[A-Z][A-Z /&\-]{2,}:/.test(tr))html+="<br><b>"+esc(tr)+"</b><br>";else if(!tr)html+="<br>";else html+=esc(tr)+"<br>";plain+=tr+"\n";});html=html.replace(/^<br>/,"");plain=plain.trim();try{navigator.clipboard.write([new ClipboardItem({"text/html":new Blob([html],{type:"text/html"}),"text/plain":new Blob([plain],{type:"text/plain"})})]).catch(()=>navigator.clipboard.writeText(plain));}catch{navigator.clipboard.writeText(plain).catch(()=>{});}if(!state.tCopy)setState({tCopy:Date.now()});const b=document.getElementById(bid);if(b){const o=b.innerHTML;b.innerHTML="✅ Copied!";b.style.background="#059669";setTimeout(()=>{if(b){b.innerHTML=o;b.style.background="";}},2000);}}
 function copyPlain(t,bid){navigator.clipboard.writeText(formatEMR(phiRehydrate(t))).catch(()=>{});if(!state.tCopy)setState({tCopy:Date.now()});const b=document.getElementById(bid);if(b){const o=b.innerHTML;b.innerHTML="✅";b.style.background="#059669";setTimeout(()=>{if(b){b.innerHTML=o;b.style.background="";}},2000);}}
 
@@ -1032,10 +1103,13 @@ MEDICOLEGAL (OPERATIVE): TIME OUT, CONSENT in INDICATIONS, ANTIBIOTICS, NEUROMON
 OPERATIVE STRUCTURE: PREOP DX, POSTOP DX, PROCEDURE, SURGEON, ASSISTANTS, INDICATIONS, ANESTHESIA, ANTIBIOTICS, POSITION, TIME OUT, NEUROMONITORING, TECHNIQUE, TOTAL OPERATIVE TIME, IMPLANTS, EBL, COMPLICATIONS, DRAINS, SPECIMENS, COUNTS, CLOSURE, DISPOSITION
 OPERATIVE NOTE DETAIL RULES:
 - OPERATIVE NOTES: NEVER use ***ASSUMED*** (or any ***...*** tag) anywhere in an operative note. Write defaults as plain statements, as the surgeon would dictate them.
+- NO DATE: Never write a DATE, DATE OF SURGERY, DATE OF PROCEDURE or DATE OF SERVICE line, and never put today's date anywhere in an operative note.
+- NO PLACEHOLDERS: Never write "(manufacturer)", "(size)", "(model)", "(brand)", "[manufacturer]", "manufacturer not specified", "sizes not dictated" or anything like them. If a detail was not dictated, leave it out silently.
 - ASSISTANTS: Default "ASSISTANTS: Joanna". Use a different name only if another assistant is dictated; "None" only if dictated that there was no assistant.
 - TOTAL OPERATIVE TIME: Whole minutes. If start/stop (or incision/closure) times are dictated, compute the exact difference. If a duration is dictated, use it. Otherwise give the expected duration for the procedure performed as a single number, e.g. "TOTAL OPERATIVE TIME: 90 minutes". Typical: single-level lumbar laminectomy/discectomy 75 min; each additional decompression level +20; single-level ACDF 100 min, each additional level +35; posterior cervical fusion 150 min; single-level TLIF / posterior lumbar instrumented fusion 180 min, each additional level +45; craniotomy for tumor 210 min; burr holes for SDH 60 min; carpal tunnel release 20 min; ulnar nerve transposition 45 min. Never output a range, never output 0, never leave it blank.
 - LATERALITY: ALWAYS state laterality explicitly in PROCEDURE line and TECHNIQUE opening: "Left-sided approach" or "Right L4-5".
 - IMPLANTS: Default manufacturer is Medtronic unless another is dictated. List every implant by type and level, plus size ONLY if dictated. Format: "Medtronic pedicle screws bilateral L4 and L5, Medtronic PEEK interbody cage L4-5". RODS: list rods ONLY when a rod size/length is dictated (e.g. "Medtronic 5.5 mm titanium rods x2"); if no rod size is dictated, leave rods out of the IMPLANTS line entirely. If sizes are not dictated, simply omit sizes: no placeholder, no ***IMPLANT*** tag, no note that sizes are missing, and do not ask for them.
+- PAIN PUMPS AND STIMULATORS: For an intrathecal drug pump (pain or baclofen pump) and any neurostimulator (spinal cord stimulator, DRG stimulator, peripheral nerve stimulator), including their catheters, leads, extensions and generator/IPG, NEVER name a manufacturer, company or product line (no Medtronic, Boston Scientific, Abbott, Nevro, SynchroMed, Proclaim, etc.), even as the default. Describe the device generically: "Intrathecal drug delivery pump, 40 mL reservoir", "Intrathecal catheter, tip at T10", "Rechargeable implantable pulse generator", "Percutaneous octapolar leads x2, tips at T8".
 - IONM: If neuromonitoring mentioned: "IONM: SSEPs and MEPs stable throughout. No alerts." If NOT mentioned, omit section entirely (do NOT assume).
 - SPECIMENS: "None" unless the dictation explicitly says a specimen was sent (to pathology, culture, or frozen section). If sent, name only what was dictated, e.g. "L4-5 disc material to pathology." Removing disc, bone, or ligament during decompression is NOT a specimen unless sending is dictated. Never list a menu of options and never use slashes here.
 - DRAINS: State type, location, and output: "JP drain to subfascial space, on bulb suction." If no drain: "None."
@@ -1240,7 +1314,8 @@ OPERATIVE NOTE DETAIL RULES:
 - LATERALITY: ALWAYS state laterality explicitly: "Left ear", "Right nasal cavity", "Bilateral". For sinus surgery, specify each sinus side.
 - NERVE MONITORING: If facial nerve monitoring (NIM) mentioned for ear/parotid: "NIM: Facial nerve stimulated at [X] mA, positive response." If RLN monitoring for thyroid: "NIM: RLN identified, stimulated at 0.5 mA, intact." If NOT mentioned, omit section entirely.
 - POSITIONING: Ear: "Supine, head turned [L/R]." Tonsils/adenoids: "Supine, Rose position, shoulder roll, McIvor mouth gag." Sinus: "Supine, head of bed elevated 30 degrees." Thyroid: "Supine, neck extended, shoulder roll, arms tucked."
-- IMPLANTS: List ALL implants: PE tubes (type, size), TORP/PORP (material), prostheses with manufacturer if stated.
+- NO DATE: Never write a DATE, DATE OF SURGERY, DATE OF PROCEDURE or DATE OF SERVICE line, and never put today's date anywhere in an operative note.
+- IMPLANTS: List ALL implants: PE tubes (type, size), TORP/PORP (material), prostheses with manufacturer if stated. Never write placeholders such as "(manufacturer)", "(size)" or "manufacturer not specified"; if a detail was not dictated, leave it out silently.
 - SPECIMENS: "None" unless the dictation explicitly says a specimen was sent. If sent, name only what was dictated (e.g. "Bilateral tonsils to pathology."). Never list a menu of options.
 - DRAINS: Thyroid/neck: "JP drain to operative bed, on bulb suction." If no drain: "None."
 - EBL: State in mL. If not dictated: "Minimal, <50 mL"
@@ -1397,7 +1472,7 @@ Do NOT add billing codes, CPT, RVUs, E/M levels, a list of suggestions, question
 Return ONLY the complete revised note, starting with its first line.`;
 const OP_IMPROVE_PROMPT=`Review the operative note you just wrote as a strict medicolegal documentation auditor, then rewrite it with every improvement built in.
 Fix or add, using only facts from the dictation or the defaults already in your rules: indications with consent and risks discussed; time out; antibiotics; positioning and padding; laterality and levels stated consistently everywhere; technique detail that supports every procedure listed; implants; EBL; drains; specimens; counts; complications; disposition. Make PROCEDURE, POSTOP DX and TECHNIQUE agree with each other.
-Keep every operative-note rule: no ***tags*** of any kind, no implant sizes unless dictated, rods only with a dictated size, specimens None unless sending was dictated, assistant default as before, single-number operative time.
+Keep every operative-note rule: no ***tags*** of any kind, no date or date-of-surgery line, no placeholders such as "(manufacturer)" or "(size)", implants Medtronic unless another manufacturer was dictated, NO company or brand name at all for an intrathecal pump or any stimulator (SCS, DRG, peripheral nerve) or its leads, catheter or generator, no implant sizes unless dictated, rods only with a dictated size, specimens None unless sending was dictated, assistant default as before, single-number operative time.
 Do NOT add billing codes, CPT, RVUs, a list of suggestions, questions, brackets, or any commentary.
 Return ONLY the complete revised note, starting with its first line.`;
 
@@ -2083,10 +2158,12 @@ async function processCase(){
   try{
     let clinicCtx="";
     if(nt==="clinic"){const vLabels={new:"NEW VISIT",followup:"FOLLOW-UP VISIT",postop:"POST-OPERATIVE VISIT"};clinicCtx="\nVISIT TYPE: "+(vLabels[state.clinicVisit]||"NEW VISIT")+"\nPATIENT: "+(state.clinicPt==="established"?"ESTABLISHED":"NEW");}
-    const sysPrompt=getSYS()+"\nNOTE TYPE: "+(TYPES[nt]?.l||nt)+clinicCtx+getP1END();
+    // Operative notes carry no date (Dan, 12/2026): keep today's date out of the model's context entirely.
+    let _sysBase=getSYS();if(nt==='operative')_sysBase=_sysBase.replace(/^Date:[^\n]*\n?/m,"");
+    const sysPrompt=_sysBase+"\nNOTE TYPE: "+(TYPES[nt]?.l||nt)+clinicCtx+getP1END();
     let dictContent=text.trim();
-    // Inject today's date for elapsed-time calculations
-    const _today=new Date();dictContent="TODAY'S DATE: "+(_today.getMonth()+1)+"/"+_today.getDate()+"/"+_today.getFullYear()+"\n\n"+dictContent;
+    // Inject today's date for elapsed-time calculations (not for operative notes)
+    const _today=new Date();if(nt!=='operative')dictContent="TODAY'S DATE: "+(_today.getMonth()+1)+"/"+_today.getDate()+"/"+_today.getFullYear()+"\n\n"+dictContent;
     // Inject encounter time for time-based E/M coding (recording time + 10 min)
     const _recSec=state._lastRecDuration||0;
     if(_recSec>0&&nt!=='operative'){const encounterMin=Math.ceil(_recSec/60)+10;dictContent="TOTAL ENCOUNTER TIME: "+encounterMin+" minutes ("+Math.ceil(_recSec/60)+" min recorded + 10 min pre/post)\n"+dictContent;}
@@ -2102,7 +2179,7 @@ async function processCase(){
     if(!noteRaw.trim())throw new Error("Empty response");
     const{questions,note:rN}=parseQuestions(noteRaw);
     const{note:rawNote,wu}=parseWorkup(rN);
-    const note=stripBilling(rawNote);
+    const note=nt==='operative'?cleanOpNote(stripMarkerTags(stripBilling(rawNote))):stripBilling(rawNote);
     if(!note.trim())throw new Error("Note failed — add more detail.");
     const tNote=Date.now();
     const smartQs=(SMART_QS[nt]||[]).filter(sq=>!questions.some(q=>q.q.toLowerCase().includes(sq.q.split(" ").slice(0,3).join(" ").toLowerCase())));
@@ -2130,7 +2207,7 @@ async function processCase(){
         setState({phase:"improve"});
         const{txt:impRaw}=await callC([...msgs,{role:"assistant",content:noteRaw},{role:"user",content:nt==='operative'?OP_IMPROVE_PROMPT:NOTE_IMPROVE_PROMPT}],2,sysPrompt);
         let imp=stripBilling((impRaw||"").replace(/^\s*NOTE:\s*/i,"")).trim();
-        if(nt==='operative')imp=imp.replace(/\*{3}[A-Z ]+\*{3}\s*/g,"").trim();
+        if(nt==='operative')imp=cleanOpNote(stripMarkerTags(imp.replace(/\*{3}[A-Z ]+\*{3}[ \t]*/g,""))).trim();
         if(imp.length>note.length*0.6){
           setState({noteText:imp});
           if(_savedCaseId){
@@ -2174,7 +2251,7 @@ async function processCase(){
 // ---- INCORPORATE / ADDEND ----
 async function incorporate(userPrompt,phase){
   setState({phase:phase||"incorporate",err:null});
-  try{const msgs=[...state.convo,{role:"assistant",content:state.noteText},{role:"user",content:userPrompt+INC_SUFFIX}];const{txt}=await callC(msgs,2,state._sysPrompt);const{note:raw}=parseWorkup(txt.replace(/^[\n]*NOTE:\s*\n?/i,"").trim());const note=dedupNote(stripBilling(raw));return{note:note||state.noteText,msgs};}catch(e){setState({err:e.message,phase:"done"});return null;}
+  try{const msgs=[...state.convo,{role:"assistant",content:state.noteText},{role:"user",content:userPrompt+INC_SUFFIX}];const{txt}=await callC(msgs,2,state._sysPrompt);const{note:raw}=parseWorkup(txt.replace(/^[\n]*NOTE:\s*\n?/i,"").trim());let note=dedupNote(stripBilling(raw));if(note&&(state.nt==='operative'||isOpNote(note)))note=cleanOpNote(note);return{note:note||state.noteText,msgs};}catch(e){setState({err:e.message,phase:"done"});return null;}
 }
 async function useQBatch(){
   const checked=state.questions.map((q,i)=>({q:q.q,val:(state.qEdits[i]!==undefined?state.qEdits[i]:q.def).trim(),idx:i,checked:state._qc[i]!==false})).filter(x=>x.val&&x.checked);
