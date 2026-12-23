@@ -612,6 +612,104 @@ function addMedtronicDefault(item){
   const body=m[2];if(!body)return item;
   return m[1]+"Medtronic "+(/^[A-Z][a-z]/.test(body)&&!/^(?:PEEK|TLIF|PLIF|ALIF|XLIF|LLIF|ACDF|VBR|S2AI)\b/.test(body)?body.charAt(0).toLowerCase()+body.slice(1):body);
 }
+// ---- DAN'S NEUROSURGERY OP-NOTE RULES (12/22/2026) ----
+// In code so they hold even when a prompt was customized in Settings. Neurosurgery only (ENT keeps its own):
+// 1. ASSISTANTS: "Joanna, PA" (a dictated assistant keeps their name) + assistance required for exposure and closure.
+// 2. Spinal hardware is always titanium, never PEEK.
+// 3. An ACDF never has a plate: plate items, plating/anterior-instrumentation procedure lines and plating sentences go.
+// 4. SPECIMENS is always "None"; nothing is "sent to pathology" anywhere in the note.
+// 5. ACDF and TLIF: DRAINS is always "Medium Hemovac drain."
+const OP_ASSIST_STD="Joanna, PA. PA assistance was required for exposure and closure.";
+const OP_ASSIST_REQ="Assistance was required for exposure and closure.";
+const OP_DRAIN_STD="Medium Hemovac drain.";
+const OP_PLATE_RX=/(?<!\bend[ \t-]?)\bplat(?:e|es|ed|ing)\b/i;
+const OP_MATERIAL_RX=/\b(?:titanium|Ti|PEEK|CoCr|cobalt|chrom\w*|stainless|steel|carbon|tantalum|allograft|autograft|porous|nitinol)\b|tritanium/i;
+const OP_HW_NOUN_RX=/\b(?:(?:pedicle|cortical|lateral mass|interbody|expandable|static|lordotic|hyperlordotic|polyaxial|monoaxial|uniplanar|cannulated|fenestrated|cervical|thoracic|lumbar|iliac|S2AI|set|anterior|posterior)[ \t]+)*(?:screws?|rods?|cages?|interbody|plates?|spacers?|cross-?links?|connectors?|hooks?)\b/i;
+const OP_HDR_RX=/^[ \t]*([A-Z][A-Z /&\-]{2,}?)[ \t]*:/;
+const OP_SENT_RX=/(?<!\b(?:St|Dr|vs|Mr|Ms|Mrs|approx|No)\.)(?<=[.;!?])[ \t]+(?=[A-Z0-9])/;
+function nsgOp(){return!(typeof getSpec==="function"&&getSpec()==="ENT");}
+function addTitanium(item){
+  if(!nsgOp()||!OP_HW_RX.test(item)||OP_HW_SKIP_RX.test(item)||OP_DEVICE_RX.test(item)||OP_MATERIAL_RX.test(item))return item;
+  const m=item.match(/^([ \t]*(?:-[ \t]+|\d+[.)][ \t]+)?)(.*)$/);
+  const body=m[2];const k=body.search(OP_HW_NOUN_RX);if(k<0)return item;
+  // "Medtronic pedicle screws" -> "Medtronic titanium pedicle screws"; "Pedicle screws" -> "Titanium pedicle screws"
+  if(k===0)return m[1]+"Titanium "+(/^[A-Z][a-z]/.test(body)?body.charAt(0).toLowerCase()+body.slice(1):body);
+  return m[1]+body.slice(0,k)+"titanium "+body.slice(k);
+}
+function fixAssist(content){
+  let c=(content||"").replace(/[ \t]*\b(?:PA[ \t]+)?assist(?:ance|ant)?\b[^.\n]*\brequired\b[^.\n]*\.?/gi,"")
+    .replace(/,?[ \t]*(?:(?:who|which)[ \t]+(?:was|is)[ \t]+)?(?:was[ \t]+)?required[ \t]+for[ \t]+(?:exposure|closure)[^.\n]*\.?/gi,"")
+    .trim().replace(/[ \t.;,]+$/,"").trim();
+  if(!c||/^(?:none|n\/?a|no assistants?|not applicable)\b/i.test(c)||/^joanna(?:[ \t,]+PA(?:-C)?)?$/i.test(c))return OP_ASSIST_STD;
+  if(/\bjoanna\b/i.test(c))return c+(/\bPA(?:-C)?\b/.test(c)?"":", PA")+". PA assistance was required for exposure and closure.";
+  return c+". "+OP_ASSIST_REQ;
+}
+function applyNsgOpRules(s){
+  if(!s||!nsgOp())return s;
+  s=s.replace(/(^|[.!?:][ \t]+)PEEK\b/gm,"$1Titanium").replace(/\bPEEK\b/gi,"titanium");
+  const lines=s.split("\n");
+  let cur="";const sec=lines.map(l=>{const h=l.match(OP_HDR_RX);if(h)cur=h[1].trim().toUpperCase();return cur;});
+  const procBlock=lines.filter((l,i)=>/^(?:PRE-?OP|POST-?OP|PROCEDURE|OPERATION)/.test(sec[i])).join(" ");
+  const acdf=/\bACDF\b|\banterior cervical (?:discectomy|diskectomy|decompression|fusion)\b/i.test(procBlock);
+  const tlif=/\bTLIF\b|\btransforaminal lumbar interbody\b/i.test(procBlock);
+  const hadPlate=acdf&&OP_PLATE_RX.test(s);
+  const PLATE_PHRASE=/,?[ \t]*(?:with|and|plus|&|\+)[ \t]+(?:an?[ \t]+|the[ \t]+)?(?:anterior[ \t]+)?(?:cervical[ \t]+)?(?:plate|plating)\b(?:[ \t]+(?:fixation|instrumentation|and[ \t]+screws?))?/gi;
+  const INSTR_PHRASE=/,?[ \t]*(?:and[ \t]+|with[ \t]+)?anterior[ \t]+(?:spinal[ \t]+|cervical[ \t]+)?instrumentation\b(?:[ \t]+(?:at[ \t]+)?[CT]\d{1,2}(?:[ \t]*-[ \t]*[CT]?\d{1,2})?)?/gi;
+  const PATH_PHRASE=/,?[ \t]*(?:and[ \t]+)?(?:(?:was|were|is|are)[ \t]+)?(?:sent|submitted|passed off|sent off|handed off|given)[ \t]+(?:off[ \t]+)?(?:to|for)[ \t]+(?:pathology|path|permanent(?:s|[ \t]+sections?)?|frozen(?:[ \t]+sections?)?|cultures?|microbiology|micro)\b(?:[ \t]+(?:for|as)[ \t]+[^.;\n]*)?/gi;
+  const PATH_SENT=/\b(?:specimens?|frozen[ \t]+sections?|permanent[ \t]+sections?)\b|\b(?:to|for)[ \t]+pathology\b/i;
+  const plateSent=x=>OP_PLATE_RX.test(x)||(hadPlate&&/\bscrews?\b/i.test(x)&&!/\b(?:cage|spacer|interbody|integrated|stand-?alone)\b/i.test(x))||(hadPlate&&/\block(?:ing|ed)?\b/i.test(x)&&!/\bcage\b/i.test(x));
+  const drainCase=acdf||tlif;
+  const plateItem=it=>OP_PLATE_RX.test(it)||(hadPlate&&/\bscrews?\b/i.test(it)&&!/\b(?:cage|spacer|interbody|integrated|stand-?alone)\b/i.test(it));
+  const out=[];let hasAssist=false,dropCont=false;
+  for(let i=0;i<lines.length;i++){
+    let ln=lines[i];const sc=sec[i];const isHdr=OP_HDR_RX.test(ln);
+    // Lines listed directly under SPECIMENS / ASSISTANTS (and DRAINS in an ACDF or TLIF) are replaced by the fixed text.
+    if(isHdr)dropCont=/^(?:SPECIMENS?|ASSISTANTS?)$/.test(sc)||(drainCase&&/^DRAINS?$/.test(sc));
+    else if(!ln.trim()||/^[ \t]*[A-Za-z][A-Za-z /&\-]{2,30}:/.test(ln))dropCont=false;
+    else if(dropCont)continue;
+    const am=ln.match(/^([ \t]*)ASSISTANTS?[ \t]*:[ \t]*$/i);
+    if(am){let j=i+1;while(j<lines.length&&!lines[j].trim())j++;let c="";if(j<lines.length&&!/^[ \t]*[A-Za-z][A-Za-z /&\-]{2,30}:/.test(lines[j])){c=lines[j];i=j;}out.push(am[1]+"ASSISTANTS: "+fixAssist(c));hasAssist=true;continue;}
+    const END="(?=[ \\t]+[A-Z][A-Z /&\\-]{2,}:|$)";
+    ln=ln.replace(new RegExp("(\\bSPECIMENS?[ \\t]*:)[ \\t]*.*?"+END,"g"),"$1 None.")
+         .replace(new RegExp("\\bASSISTANTS?[ \\t]*:[ \\t]*(.*?)"+END,"g"),(m,c)=>{hasAssist=true;return"ASSISTANTS: "+fixAssist(c);});
+    if(drainCase)ln=ln.replace(new RegExp("(\\bDRAINS?[ \\t]*:)[ \\t]*.*?"+END,"g"),"$1 "+OP_DRAIN_STD);
+    const before=ln;
+    if(/^[ \t]*IMPLANTS?[ \t]*:/i.test(ln)){
+      if(acdf){const hm=ln.match(/^([ \t]*IMPLANTS?[ \t]*:[ \t]*)(.*)$/i);
+        const body=hm[2].split(/(?<=[,;])[ \t]+/).filter(it=>!plateItem(it)).join(" ").trim().replace(/[,;]+$/,"").trim();
+        ln=hm[1]+(body||(hm[2].trim()?"None.":""));}
+      out.push(ln);continue;
+    }
+    if(acdf&&/^IMPLANTS?$/.test(sc)&&!isHdr&&plateItem(ln))continue;
+    if(acdf&&/^(?:PROCEDURE|OPERATION)/.test(sc)&&!isHdr&&/^[ \t]*(?:-[ \t]+|\d+[.)][ \t]+)/.test(ln)&&(OP_PLATE_RX.test(ln)||/\banterior[ \t]+(?:spinal[ \t]+|cervical[ \t]+)?instrumentation\b/i.test(ln)))continue;
+    if(acdf)ln=ln.replace(PLATE_PHRASE,"").replace(INSTR_PHRASE,"")
+      .replace(/\b(the[ \t]+)?plate[ \t]+and[ \t]+(?:the[ \t]+)?(?=(?:cage|spacer|interbody|graft))/gi,"$1")
+      .replace(/[ \t]+and[ \t]+(?:the[ \t]+)?plate(?:[ \t]+and[ \t]+screws?)?\b/gi,"");
+    ln=ln.replace(PATH_PHRASE,"");
+    ln=ln.split(OP_SENT_RX).map(x=>{
+      const hd=x.match(OP_HDR_RX);
+      if(hd&&/^(?:SPECIMENS?|ASSISTANTS?|DRAINS?)$/.test(hd[1].trim().toUpperCase()))return x;
+      let drop=(acdf&&plateSent(x))||PATH_SENT.test(x);
+      if(drainCase&&/\b(?:no[ \t]+drains?|drains?[ \t]+(?:was[ \t]+|were[ \t]+)?not[ \t]+placed)\b/i.test(x))return hd?hd[0]+" "+OP_DRAIN_STD.replace(/\.$/," placed."):"Medium Hemovac drain placed.";
+      if(drainCase)x=x.replace(/\b(?:(?:an?|the)[ \t]+)?(?:(?:small|medium|large|round|flat|\d+(?:[ \t]*(?:Fr|French|mm))?)[ \t]+)*(?:JP|Jackson[- ]Pratt|Blake|Hemovac|closed[- ]suction|subfascial|surgical)[ \t]+drains?\b/gi,(m,off,str)=>/^(?:an?|the)\b/i.test(m)?m.match(/^\w+/)[0].replace(/^(a)n$/i,"$1")+" medium Hemovac drain":(/(?:^|[.!?:][ \t]*)$/.test(str.slice(0,off))?"Medium":"medium")+" Hemovac drain");
+      if(!drop)return x;
+      return hd?hd[0]:"";
+    }).filter(x=>x!=="").join(" ");
+    ln=ln.replace(/[ \t]{2,}/g," ").replace(/[ \t]+([,.;:])/g,"$1").replace(/,(?=[ \t]*[.;])/g,"").replace(/:[ \t]*,[ \t]*/g,": ");
+    if(before.trim()&&!ln.trim())continue;
+    out.push(ln);
+  }
+  if(!hasAssist){
+    let k=out.findIndex(l=>/^[ \t]*SURGEON[ \t]*:/i.test(l));
+    if(k>=0)out.splice(k+1,0,"ASSISTANTS: "+OP_ASSIST_STD);
+    else{k=out.findIndex(l=>/^[ \t]*INDICATIONS?\b[^:\n]{0,30}:/i.test(l));if(k>=0)out.splice(k,0,"ASSISTANTS: "+OP_ASSIST_STD,"");}
+  }
+  // Renumber procedure items after any were dropped.
+  let n=0;cur="";
+  for(let i=0;i<out.length;i++){const h=out[i].match(OP_HDR_RX);if(h){cur=h[1].trim().toUpperCase();n=0;}
+    if(/^(?:PROCEDURE|OPERATION)/.test(cur)){const m=out[i].match(/^([ \t]*)\d+([.)])([ \t]+)/);if(m)out[i]=m[1]+(++n)+m[2]+m[3]+out[i].slice(m[0].length);}}
+  return out.join("\n");
+}
 function cleanOpNote(t){
   if(!t)return t;
   let s=stripPlaceholders(stripOpDate(t));
@@ -622,14 +720,15 @@ function cleanOpNote(t){
   // Company/brand removal for pumps and stimulators: IMPLANTS line item by item, everything else sentence by sentence.
   s=s.split("\n").map(line=>{
     const hm=line.match(/^([ \t]*IMPLANTS?[ \t]*:[ \t]*)(.*)$/i);
-    if(hm){inImplants=true;return hm[1]+hm[2].split(/(?<=[,;])[ \t]+/).map(it=>addMedtronicDefault(stripDeviceCompanies(it,devNote))).join(" ");}
+    if(hm){inImplants=true;return hm[1]+hm[2].split(/(?<=[,;])[ \t]+/).map(it=>addTitanium(addMedtronicDefault(stripDeviceCompanies(it,devNote)))).join(" ");}
     if(/^[ \t]*[A-Z][A-Z /&\-]{2,}:/.test(line))inImplants=false;
-    if(inImplants&&/^[ \t]*(?:-[ \t]+|\d+[.)][ \t]+)/.test(line))return addMedtronicDefault(stripDeviceCompanies(line,devNote));
+    if(inImplants&&/^[ \t]*(?:-[ \t]+|\d+[.)][ \t]+)/.test(line))return addTitanium(addMedtronicDefault(stripDeviceCompanies(line,devNote)));
     return line.split(/(?<!\b(?:St|Dr|vs|Mr|Ms|Mrs|approx|No)\.)(?<=[.;!?])[ \t]+(?=[A-Z0-9])/).map(x=>stripDeviceCompanies(x,devNote)).join(" ");
   }).join("\n");
+  s=applyNsgOpRules(s);
   return s.replace(/[ \t]+$/gm,"").replace(/\n{3,}/g,"\n\n").replace(/^\n+/,"");
 }
-function stripBilling(t){return(t||"").replace(/\n*PRE-?AUTHORIZATION[:\s][\s\S]*$/i,"").replace(/\n*GAPS(?:\s+IN\s+DOCUMENTATION)?[:\s][\s\S]*$/i,"").replace(/\n*BILLING ANALYSIS:[\s\S]*$/i,"").replace(/\n*PRIMARY PROCEDURES:[\s\S]*$/i,"").replace(/\n*RED FLAG[:\s][\s\S]*$/i,"").replace(/\n*DENIAL RISK[:\s][\s\S]*$/i,"").replace(/\n*CODES:[\s\S]*$/i,"").replace(/\n*IMPACT:\s*(HIGH|MED|LOW)[\s\S]*$/i,"").trim();}
+function stripBilling(t){return(t||"").replace(/\n*PRE-?AUTHORIZATION[:\s][\s\S]*$/i,"").replace(/\n*GAPS(?:\s+IN\s+DOCUMENTATION)?[:\s][\s\S]*$/i,"").replace(/\n*BILLING ANALYSIS\b[^:\n]{0,40}:[\s\S]*$/i,"").replace(/\n*DICTATION DISCREPANC(?:Y|IES)\b[^:\n]{0,40}:[\s\S]*$/i,"").replace(/\n*PRIMARY PROCEDURES:[\s\S]*$/i,"").replace(/\n*RED FLAG[:\s][\s\S]*$/i,"").replace(/\n*DENIAL RISK[:\s][\s\S]*$/i,"").replace(/\n*CODES:[\s\S]*$/i,"").replace(/\n*IMPACT:\s*(HIGH|MED|LOW)[\s\S]*$/i,"").trim();}
 function dedupNote(t){if(!t)return t;const headers=["PREOPERATIVE DIAGNOSIS","POSTOPERATIVE DIAGNOSIS","PROCEDURE","INDICATIONS","TECHNIQUE","ASSESSMENT AND PLAN","HISTORY OF PRESENT ILLNESS","PHYSICAL EXAMINATION","DISPOSITION"];let out=t;headers.forEach(h=>{const rx=new RegExp("(^|\\n)("+h+"[:\\s])","gi");const matches=[...out.matchAll(rx)];if(matches.length>1){out=out.slice(0,matches[0].index)+out.slice(matches[1].index);}});return out.trim();}
 const INC_SUFFIX="\n\nCRITICAL: Output ONLY the single updated note. REPLACE changed sections in-place. Do NOT append or duplicate. One note only.";
 function fmtTime(ms){if(!ms)return"";const s=Math.round(ms/1000);return s<60?s+"s":Math.floor(s/60)+"m "+s%60+"s";}
@@ -700,7 +799,7 @@ RULES:
 - NEVER fabricate specific calendar dates for treatments. Use "per patient report" instead of invented dates.
 - NEVER put billing codes/CPT/RVU in the clinical note body. Billing goes ONLY in separate billing analysis.
 - First line = clinical content. No preamble.
-- OPERATIVE NOTES must include "SURGEON: ${state.sn||"Diaz"}" and "ASSISTANTS: None" (unless specified).
+- OPERATIVE NOTES must include "SURGEON: ${state.sn||"Diaz"}" and "ASSISTANTS: Joanna, PA. PA assistance was required for exposure and closure." (if a different assistant is dictated, name that person and keep the sentence that assistance was required for exposure and closure).
 - OPERATIVE NOTES ONLY: Do NOT include "ATTENDING:" line. Only use "SURGEON: ${state.sn||"Diaz"}". Do NOT include ATTENDING or SURGEON lines in clinic/consult/progress/critical notes.
 WRITING STYLE (ANTI-AI DETECTION):
 - Write in telegraphic surgical dictation style — concise, direct, no filler.
@@ -721,11 +820,13 @@ OPERATIVE NOTE DETAIL RULES:
 - LATERALITY: ALWAYS state laterality explicitly in PROCEDURE line and TECHNIQUE opening: "Left-sided approach" or "Right L4-5".
 - NO DATE: Never write a DATE, DATE OF SURGERY, DATE OF PROCEDURE or DATE OF SERVICE line, and never put today's date anywhere in an operative note.
 - NO PLACEHOLDERS: Never write "(manufacturer)", "(size)", "(model)", "(brand)", "[manufacturer]", "manufacturer not specified", "sizes not dictated" or anything like them. If a detail was not dictated, leave it out silently.
-- IMPLANTS: Default manufacturer is Medtronic unless another is dictated. List every implant by type and level, plus size ONLY if dictated. Format: "Medtronic pedicle screws bilateral L4 and L5, Medtronic PEEK interbody cage L4-5". If sizes are not dictated, simply omit sizes: no placeholder, no ***IMPLANT*** tag, no note that sizes are missing.
+- IMPLANTS: Default manufacturer is Medtronic unless another is dictated. List every implant by type and level, plus size ONLY if dictated. Format: "Medtronic titanium pedicle screws bilateral L4 and L5, Medtronic titanium interbody cage L4-5". MATERIAL: all spinal hardware (screws, rods, cages, spacers) is titanium. Never PEEK, even if dictated. If sizes are not dictated, simply omit sizes: no placeholder, no ***IMPLANT*** tag, no note that sizes are missing.
 - PAIN PUMPS AND STIMULATORS: For an intrathecal drug pump (pain or baclofen pump) and any neurostimulator (spinal cord stimulator, DRG stimulator, peripheral nerve stimulator), including their catheters, leads, extensions and generator/IPG, NEVER name a manufacturer, company or product line (no Medtronic, Boston Scientific, Abbott, Nevro, SynchroMed, Proclaim, etc.), even as the default. Describe the device generically: "Intrathecal drug delivery pump, 40 mL reservoir", "Rechargeable implantable pulse generator", "Percutaneous octapolar leads x2, tips at T8".
 - IONM: If neuromonitoring mentioned: "IONM: SSEPs and MEPs stable throughout. No alerts." If NOT mentioned, omit section entirely (do NOT assume).
-- SPECIMENS: If tissue removed: "Disc material / ligamentum flavum / bone / tumor sent to pathology." If no tissue: "None."
-- DRAINS: State type, location, and output: "JP drain to subfascial space, on bulb suction." If no drain: "None."
+- SPECIMENS: Always "SPECIMENS: None." Never write that anything was sent to pathology, culture or frozen section, anywhere in the note.
+- ACDF: NEVER a plate. No anterior cervical plate, plating, plate screws or anterior instrumentation in PROCEDURE, TECHNIQUE or IMPLANTS, even if dictated. The construct is a titanium interbody cage at each level.
+- HOUSE RULES (assistant, titanium, no ACDF plate, specimens None, Hemovac drain) override the dictation silently. Never add a discrepancy list, "per protocol" remark or any comment about them.
+- DRAINS: ACDF and TLIF: always "DRAINS: Medium Hemovac drain." (never JP, never None). Other cases: state type and location as dictated, e.g. "Medium Hemovac drain, subfascial."; if no drain: "None."
 - FLUIDS/BLOOD PRODUCTS: EBL: state in mL (numeric). If not dictated: "***ASSUMED*** Minimal, <50 mL". Include crystalloid total if mentioned.
 - POSITIONING: For spine: include table type (Jackson, OSI), Mayfield pins if cervical, padding of pressure points, eye protection. Concise: "Prone on Jackson table, Mayfield pins, all pressure points padded, eyes taped."
 - ANTIBIOTICS: Name and dose: "Ancef 2g IV within 60 min of incision" not just "Antibiotics were given." If not dictated: "Ancef 2g IV ***ASSUMED***"
