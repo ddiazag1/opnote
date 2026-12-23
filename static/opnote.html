@@ -995,7 +995,8 @@ function addMedtronicDefault(item){
 // 1. ASSISTANTS: "Joanna, PA" (a dictated assistant keeps their name) + assistance required for exposure and closure.
 // 2. Spinal hardware is always titanium, never PEEK.
 // 3. An ACDF never has a plate: plate items, plating/anterior-instrumentation procedure lines and plating sentences go.
-// 4. SPECIMENS is always "None"; nothing is "sent to pathology" anywhere in the note.
+// 4. No specimen unless the dictation states one (Dan, 12/22 evening): no "SPECIMENS: None." line, ever; and when the
+//    dictation (src) names no specimen, the SPECIMENS section and any "sent to pathology" sentence go too.
 // 5. ACDF and TLIF: DRAINS is always "Medium Hemovac drain."
 const OP_ASSIST_STD="Joanna, PA. PA assistance was required for exposure and closure.";
 const OP_ASSIST_REQ="Assistance was required for exposure and closure.";
@@ -1006,6 +1007,14 @@ const OP_HW_NOUN_RX=/\b(?:(?:pedicle|cortical|lateral mass|interbody|expandable|
 const OP_HDR_RX=/^[ \t]*([A-Z][A-Z /&\-]{2,}?)[ \t]*:/;
 const OP_SENT_RX=/(?<!\b(?:St|Dr|vs|Mr|Ms|Mrs|approx|No)\.)(?<=[.;!?])[ \t]+(?=[A-Z0-9])/;
 function nsgOp(){return!(typeof getSpec==="function"&&getSpec()==="ENT");}
+const OP_SPEC_NONE_RX=/^[ \t]*(?:-[ \t]*)?(?:none|n\/?a|nil|no[ \t]+specimens?(?:[ \t]+(?:sent|obtained|taken))?|none[ \t]+(?:sent|obtained|taken)|nothing[ \t]+sent(?:[ \t]+to[ \t]+pathology)?)[ \t.]*$/i;
+// Did the dictation name a specimen? No src (copy to EMR, already cleaned) counts as yes, so nothing real is removed.
+function opSpecStated(src){
+  if(src==null)return true;
+  const t=String(src).replace(/\bno[ \t]+(?:specimens?|cultures?|pathology)\b/gi," ").replace(/\b(?:nothing|none)[ \t]+(?:was[ \t]+|were[ \t]+)?sent\b/gi," ")
+    .replace(/\bspecimens?[ \t]+(?:were|was)[ \t]+not[ \t]+(?:sent|obtained|taken)\b/gi," ").replace(/\b(?:specimens?|cultures?)[ \t]*:?[ \t]*(?:none|n\/?a)\b/gi," ");
+  return/\b(?:specimens?|pathology|frozen[ \t]+sections?|frozens|permanents|permanent[ \t]+sections?|cultures?|biops(?:y|ies|ied)|cytology)\b|\b(?:to|for)[ \t]+path\b|\bsen[dt]\b[^.;\n]{0,40}\bpatholog/i.test(t);
+}
 function addTitanium(item){
   if(!nsgOp()||!OP_HW_RX.test(item)||OP_HW_SKIP_RX.test(item)||OP_DEVICE_RX.test(item)||OP_MATERIAL_RX.test(item))return item;
   const m=item.match(/^([ \t]*(?:-[ \t]+|\d+[.)][ \t]+)?)(.*)$/);
@@ -1022,8 +1031,9 @@ function fixAssist(content){
   if(/\bjoanna\b/i.test(c))return c+(/\bPA(?:-C)?\b/.test(c)?"":", PA")+". PA assistance was required for exposure and closure.";
   return c+". "+OP_ASSIST_REQ;
 }
-function applyNsgOpRules(s){
+function applyNsgOpRules(s,src){
   if(!s||!nsgOp())return s;
+  const specDrop=!opSpecStated(src);
   s=s.replace(/(^|[.!?:][ \t]+)PEEK\b/gm,"$1Titanium").replace(/\bPEEK\b/gi,"titanium");
   const lines=s.split("\n");
   let cur="";const sec=lines.map(l=>{const h=l.match(OP_HDR_RX);if(h)cur=h[1].trim().toUpperCase();return cur;});
@@ -1041,16 +1051,22 @@ function applyNsgOpRules(s){
   const out=[];let hasAssist=false,dropCont=false;
   for(let i=0;i<lines.length;i++){
     let ln=lines[i];const sc=sec[i];const isHdr=OP_HDR_RX.test(ln);
-    // Lines listed directly under SPECIMENS / ASSISTANTS (and DRAINS in an ACDF or TLIF) are replaced by the fixed text.
-    if(isHdr)dropCont=/^(?:SPECIMENS?|ASSISTANTS?)$/.test(sc)||(drainCase&&/^DRAINS?$/.test(sc));
+    // Lines listed directly under ASSISTANTS (and DRAINS in an ACDF or TLIF) are replaced by the fixed text. Under
+    // SPECIMENS everything goes when no specimen was dictated, otherwise only "None"-type lines.
+    if(isHdr)dropCont=/^SPECIMENS?(?: SENT)?$/.test(sc)?(specDrop?"all":"none"):(/^ASSISTANTS?$/.test(sc)||(drainCase&&/^DRAINS?$/.test(sc)))?"all":false;
     else if(!ln.trim()||/^[ \t]*[A-Za-z][A-Za-z /&\-]{2,30}:/.test(ln))dropCont=false;
-    else if(dropCont)continue;
+    else if(dropCont==="all"||(dropCont==="none"&&OP_SPEC_NONE_RX.test(ln)))continue;
     const am=ln.match(/^([ \t]*)ASSISTANTS?[ \t]*:[ \t]*$/i);
     if(am){let j=i+1;while(j<lines.length&&!lines[j].trim())j++;let c="";if(j<lines.length&&!/^[ \t]*[A-Za-z][A-Za-z /&\-]{2,30}:/.test(lines[j])){c=lines[j];i=j;}out.push(am[1]+"ASSISTANTS: "+fixAssist(c));hasAssist=true;continue;}
     const END="(?=[ \\t]+[A-Z][A-Z /&\\-]{2,}:|$)";
-    ln=ln.replace(new RegExp("(\\bSPECIMENS?[ \\t]*:)[ \\t]*.*?"+END,"g"),"$1 None.")
+    const END_S="(?=[ \\t]+[A-Z][A-Z /&\\-]{2,}:|(?<=[.!?])[ \\t]+(?=[A-Z][a-z])|$)";
+    ln=ln.replace(new RegExp("[ \\t]*\\b(?:SPECIMENS?|Specimens?)(?:[ \\t]+(?:SENT|[Ss]ent))?[ \\t]*:[ \\t]*(.*?)"+END_S,"g"),(m,c)=>{
+        if(specDrop)return"";
+        if(c.trim())return OP_SPEC_NONE_RX.test(c)?"":m;
+        const nx=lines[i+1];return(!nx||!nx.trim()||OP_HDR_RX.test(nx)||OP_SPEC_NONE_RX.test(nx))?"":m;})
          .replace(new RegExp("\\bASSISTANTS?[ \\t]*:[ \\t]*(.*?)"+END,"g"),(m,c)=>{hasAssist=true;return"ASSISTANTS: "+fixAssist(c);});
     if(drainCase)ln=ln.replace(new RegExp("(\\bDRAINS?[ \\t]*:)[ \\t]*.*?"+END,"g"),"$1 "+OP_DRAIN_STD);
+    if(lines[i].trim()&&!ln.trim())continue;
     const before=ln;
     if(/^[ \t]*IMPLANTS?[ \t]*:/i.test(ln)){
       if(acdf){const hm=ln.match(/^([ \t]*IMPLANTS?[ \t]*:[ \t]*)(.*)$/i);
@@ -1063,11 +1079,11 @@ function applyNsgOpRules(s){
     if(acdf)ln=ln.replace(PLATE_PHRASE,"").replace(INSTR_PHRASE,"")
       .replace(/\b(the[ \t]+)?plate[ \t]+and[ \t]+(?:the[ \t]+)?(?=(?:cage|spacer|interbody|graft))/gi,"$1")
       .replace(/[ \t]+and[ \t]+(?:the[ \t]+)?plate(?:[ \t]+and[ \t]+screws?)?\b/gi,"");
-    ln=ln.replace(PATH_PHRASE,"");
+    if(specDrop)ln=ln.replace(PATH_PHRASE,"");
     ln=ln.split(OP_SENT_RX).map(x=>{
       const hd=x.match(OP_HDR_RX);
       if(hd&&/^(?:SPECIMENS?|ASSISTANTS?|DRAINS?)$/.test(hd[1].trim().toUpperCase()))return x;
-      let drop=(acdf&&plateSent(x))||PATH_SENT.test(x);
+      let drop=(acdf&&plateSent(x))||(specDrop&&PATH_SENT.test(x));
       if(drainCase&&/\b(?:no[ \t]+drains?|drains?[ \t]+(?:was[ \t]+|were[ \t]+)?not[ \t]+placed)\b/i.test(x))return hd?hd[0]+" "+OP_DRAIN_STD.replace(/\.$/," placed."):"Medium Hemovac drain placed.";
       if(drainCase)x=x.replace(/\b(?:(?:an?|the)[ \t]+)?(?:(?:small|medium|large|round|flat|\d+(?:[ \t]*(?:Fr|French|mm))?)[ \t]+)*(?:JP|Jackson[- ]Pratt|Blake|Hemovac|closed[- ]suction|subfascial|surgical)[ \t]+drains?\b/gi,(m,off,str)=>/^(?:an?|the)\b/i.test(m)?m.match(/^\w+/)[0].replace(/^(a)n$/i,"$1")+" medium Hemovac drain":(/(?:^|[.!?:][ \t]*)$/.test(str.slice(0,off))?"Medium":"medium")+" Hemovac drain");
       if(!drop)return x;
@@ -1088,7 +1104,7 @@ function applyNsgOpRules(s){
     if(/^(?:PROCEDURE|OPERATION)/.test(cur)){const m=out[i].match(/^([ \t]*)\d+([.)])([ \t]+)/);if(m)out[i]=m[1]+(++n)+m[2]+m[3]+out[i].slice(m[0].length);}}
   return out.join("\n");
 }
-function cleanOpNote(t){
+function cleanOpNote(t,src){
   if(!t)return t;
   let s=stripPlaceholders(stripOpDate(t));
   // Is this a pump/stimulator case? Judge from the diagnosis/procedure lines, not the whole note.
@@ -1103,7 +1119,7 @@ function cleanOpNote(t){
     if(inImplants&&/^[ \t]*(?:-[ \t]+|\d+[.)][ \t]+)/.test(line))return addTitanium(addMedtronicDefault(stripDeviceCompanies(line,devNote)));
     return line.split(/(?<!\b(?:St|Dr|vs|Mr|Ms|Mrs|approx|No)\.)(?<=[.;!?])[ \t]+(?=[A-Z0-9])/).map(x=>stripDeviceCompanies(x,devNote)).join(" ");
   }).join("\n");
-  s=applyNsgOpRules(s);
+  s=applyNsgOpRules(s,src);
   return s.replace(/[ \t]+$/gm,"").replace(/\n{3,}/g,"\n\n").replace(/^\n+/,"");
 }
 function stripBilling(t){return(t||"").replace(/\n*PRE-?AUTHORIZATION[:\s][\s\S]*$/i,"").replace(/\n*GAPS(?:\s+IN\s+DOCUMENTATION)?[:\s][\s\S]*$/i,"").replace(/\n*BILLING ANALYSIS\b[^:\n]{0,40}:[\s\S]*$/i,"").replace(/\n*DICTATION DISCREPANC(?:Y|IES)\b[^:\n]{0,40}:[\s\S]*$/i,"").replace(/\n*PRIMARY PROCEDURES:[\s\S]*$/i,"").replace(/\n*RED FLAG[:\s][\s\S]*$/i,"").replace(/\n*DENIAL RISK[:\s][\s\S]*$/i,"").replace(/\n*CODES:[\s\S]*$/i,"").replace(/\n*IMPACT:\s*(HIGH|MED|LOW)[\s\S]*$/i,"").replace(/\n*Q:\s[^\n]*(?:\nDEFAULT:[^\n]*)*/gi,"").trim();}
@@ -1198,8 +1214,8 @@ DEFAULT: [assumption]
 Then ALWAYS produce complete note.
 - NEVER write "requires dictation", "not dictated", "not mentioned", "not specified", "to be confirmed", "TBD", "per anesthesia record", or any request for more information inside the note.`,
 sys_operative:`MDM COMPLEXITY LINE (non-operative): first line = single sentence.
-MEDICOLEGAL (OPERATIVE): TIME OUT, CONSENT in INDICATIONS, ANTIBIOTICS, NEUROMONITORING (ONLY if mentioned), COUNTS x2, SPECIMEN, TOTAL OPERATIVE TIME.
-OPERATIVE STRUCTURE: PREOP DX, POSTOP DX, PROCEDURE, SURGEON, ASSISTANTS, INDICATIONS, ANESTHESIA, ANTIBIOTICS, POSITION, TIME OUT, NEUROMONITORING, TECHNIQUE, TOTAL OPERATIVE TIME, IMPLANTS, EBL, COMPLICATIONS, DRAINS, SPECIMENS, COUNTS, CLOSURE, DISPOSITION
+MEDICOLEGAL (OPERATIVE): TIME OUT, CONSENT in INDICATIONS, ANTIBIOTICS, NEUROMONITORING (ONLY if mentioned), COUNTS x2, SPECIMEN (only if one was dictated), TOTAL OPERATIVE TIME.
+OPERATIVE STRUCTURE: PREOP DX, POSTOP DX, PROCEDURE, SURGEON, ASSISTANTS, INDICATIONS, ANESTHESIA, ANTIBIOTICS, POSITION, TIME OUT, NEUROMONITORING, TECHNIQUE, TOTAL OPERATIVE TIME, IMPLANTS, EBL, COMPLICATIONS, DRAINS, SPECIMENS (only if a specimen was dictated), COUNTS, CLOSURE, DISPOSITION
 OPERATIVE NOTE DETAIL RULES:
 - OPERATIVE NOTES: NEVER use ***ASSUMED*** (or any ***...*** tag) anywhere in an operative note. Write defaults as plain statements, as the surgeon would dictate them.
 - NO DATE: Never write a DATE, DATE OF SURGERY, DATE OF PROCEDURE or DATE OF SERVICE line, and never put today's date anywhere in an operative note.
@@ -1210,9 +1226,9 @@ OPERATIVE NOTE DETAIL RULES:
 - IMPLANTS: Default manufacturer is Medtronic unless another is dictated. List every implant by type and level, plus size ONLY if dictated. Format: "Medtronic titanium pedicle screws bilateral L4 and L5, Medtronic titanium interbody cage L4-5". MATERIAL: all spinal hardware (screws, rods, cages, spacers) is titanium. Never PEEK, even if dictated. RODS: list rods ONLY when a rod size/length is dictated (e.g. "Medtronic 5.5 mm titanium rods x2"); if no rod size is dictated, leave rods out of the IMPLANTS line entirely. If sizes are not dictated, simply omit sizes: no placeholder, no ***IMPLANT*** tag, no note that sizes are missing, and do not ask for them.
 - PAIN PUMPS AND STIMULATORS: For an intrathecal drug pump (pain or baclofen pump) and any neurostimulator (spinal cord stimulator, DRG stimulator, peripheral nerve stimulator), including their catheters, leads, extensions and generator/IPG, NEVER name a manufacturer, company or product line (no Medtronic, Boston Scientific, Abbott, Nevro, SynchroMed, Proclaim, etc.), even as the default. Describe the device generically: "Intrathecal drug delivery pump, 40 mL reservoir", "Intrathecal catheter, tip at T10", "Rechargeable implantable pulse generator", "Percutaneous octapolar leads x2, tips at T8".
 - IONM: If neuromonitoring mentioned: "IONM: SSEPs and MEPs stable throughout. No alerts." If NOT mentioned, omit section entirely (do NOT assume).
-- SPECIMENS: Always "SPECIMENS: None." Never write that anything was sent to pathology, culture or frozen section, anywhere in the note.
+- SPECIMENS: Leave the SPECIMENS line out unless the dictation says a specimen was sent (pathology, culture, frozen section); then list only what was dictated. Never write "SPECIMENS: None." and never invent a specimen or a "sent to pathology" sentence.
 - ACDF: NEVER a plate. No anterior cervical plate, plating, plate screws or anterior instrumentation in PROCEDURE, TECHNIQUE or IMPLANTS, even if dictated. The construct is a titanium interbody cage at each level.
-- HOUSE RULES (assistant, titanium, no ACDF plate, specimens None, Hemovac drain) override the dictation silently. Never add a discrepancy list, "per protocol" remark or any comment about them.
+- HOUSE RULES (assistant, titanium, no ACDF plate, no specimen unless dictated, Hemovac drain) override the dictation silently. Never add a discrepancy list, "per protocol" remark or any comment about them.
 - DRAINS: ACDF and TLIF: always "DRAINS: Medium Hemovac drain." (never JP, never None). Other cases: state type and location as dictated, e.g. "Medium Hemovac drain, subfascial."; if no drain: "None."
 - FLUIDS/BLOOD PRODUCTS: EBL: state in mL (numeric). If not dictated: "Minimal, <50 mL". Include crystalloid total if mentioned.
 - POSITIONING: For spine: include table type (Jackson, OSI), Mayfield pins if cervical, padding of pressure points, eye protection. Concise: "Prone on Jackson table, Mayfield pins, all pressure points padded, eyes taped."
@@ -1573,7 +1589,7 @@ Do NOT add billing codes, CPT, RVUs, E/M levels, a list of suggestions, question
 Return ONLY the complete revised note, starting with its first line.`;
 const OP_IMPROVE_PROMPT=`Review the operative note you just wrote as a strict medicolegal documentation auditor, then rewrite it with every improvement built in.
 Fix or add, using only facts from the dictation or the defaults already in your rules: indications with consent and risks discussed; time out; antibiotics; positioning and padding; laterality and levels stated consistently everywhere; technique detail that supports every procedure listed; implants; EBL; drains; specimens; counts; complications; disposition. Make PROCEDURE, POSTOP DX and TECHNIQUE agree with each other.
-Keep every operative-note rule: no ***tags*** of any kind, no date or date-of-surgery line, no placeholders such as "(manufacturer)" or "(size)", implants Medtronic unless another manufacturer was dictated, NO company or brand name at all for an intrathecal pump or any stimulator (SCS, DRG, peripheral nerve) or its leads, catheter or generator, no implant sizes unless dictated, rods only with a dictated size, single-number operative time. Neurosurgery: ASSISTANTS: Joanna, PA with the sentence "PA assistance was required for exposure and closure."; all spinal hardware titanium, never PEEK; never a plate in an ACDF; SPECIMENS always None and nothing sent to pathology; ACDF and TLIF always "DRAINS: Medium Hemovac drain." ENT: assistant and specimens as dictated (default None).
+Keep every operative-note rule: no ***tags*** of any kind, no date or date-of-surgery line, no placeholders such as "(manufacturer)" or "(size)", implants Medtronic unless another manufacturer was dictated, NO company or brand name at all for an intrathecal pump or any stimulator (SCS, DRG, peripheral nerve) or its leads, catheter or generator, no implant sizes unless dictated, rods only with a dictated size, single-number operative time. Neurosurgery: ASSISTANTS: Joanna, PA with the sentence "PA assistance was required for exposure and closure."; all spinal hardware titanium, never PEEK; never a plate in an ACDF; no SPECIMENS line and nothing sent to pathology unless the dictation names a specimen; ACDF and TLIF always "DRAINS: Medium Hemovac drain." ENT: assistant and specimens as dictated (default None).
 Do NOT add billing codes, CPT, RVUs, a list of suggestions, questions, brackets, or any commentary.
 Return ONLY the complete revised note, starting with its first line.`;
 
@@ -2280,7 +2296,7 @@ async function processCase(){
     if(!noteRaw.trim())throw new Error("Empty response");
     const{questions,note:rN}=parseQuestions(noteRaw);
     const{note:rawNote,wu}=parseWorkup(rN);
-    const note=nt==='operative'?cleanOpNote(stripMarkerTags(stripBilling(rawNote))):stripBilling(rawNote);
+    const note=nt==='operative'?cleanOpNote(stripMarkerTags(stripBilling(rawNote)),text):stripBilling(rawNote);
     if(!note.trim())throw new Error("Note failed — add more detail.");
     const tNote=Date.now();
     const smartQs=(SMART_QS[nt]||[]).filter(sq=>!questions.some(q=>q.q.toLowerCase().includes(sq.q.split(" ").slice(0,3).join(" ").toLowerCase())));
@@ -2308,7 +2324,7 @@ async function processCase(){
         setState({phase:"improve"});
         const{txt:impRaw}=await callC([...msgs,{role:"assistant",content:noteRaw},{role:"user",content:nt==='operative'?OP_IMPROVE_PROMPT:NOTE_IMPROVE_PROMPT}],2,sysPrompt);
         let imp=stripBilling((impRaw||"").replace(/^\s*NOTE:\s*/i,"")).trim();
-        if(nt==='operative')imp=cleanOpNote(stripMarkerTags(imp.replace(/\*{3}[A-Z ]+\*{3}[ \t]*/g,""))).trim();
+        if(nt==='operative')imp=cleanOpNote(stripMarkerTags(imp.replace(/\*{3}[A-Z ]+\*{3}[ \t]*/g,"")),text).trim();
         if(imp.length>note.length*0.6){
           setState({noteText:imp});
           if(_savedCaseId){
@@ -2352,7 +2368,7 @@ async function processCase(){
 // ---- INCORPORATE / ADDEND ----
 async function incorporate(userPrompt,phase){
   setState({phase:phase||"incorporate",err:null});
-  try{const msgs=[...state.convo,{role:"assistant",content:state.noteText},{role:"user",content:userPrompt+INC_SUFFIX}];const{txt}=await callC(msgs,2,state._sysPrompt);const{note:raw}=parseWorkup(txt.replace(/^[\n]*NOTE:\s*\n?/i,"").trim());let note=dedupNote(stripBilling(raw));if(note&&(state.nt==='operative'||isOpNote(note)))note=cleanOpNote(note);return{note:note||state.noteText,msgs};}catch(e){setState({err:e.message,phase:"done"});return null;}
+  try{const msgs=[...state.convo,{role:"assistant",content:state.noteText},{role:"user",content:userPrompt+INC_SUFFIX}];const{txt}=await callC(msgs,2,state._sysPrompt);const{note:raw}=parseWorkup(txt.replace(/^[\n]*NOTE:\s*\n?/i,"").trim());let note=dedupNote(stripBilling(raw));if(note&&(state.nt==='operative'||isOpNote(note)))note=cleanOpNote(note,(state.text||"")+"\n"+userPrompt);return{note:note||state.noteText,msgs};}catch(e){setState({err:e.message,phase:"done"});return null;}
 }
 async function useQBatch(){
   const checked=state.questions.map((q,i)=>({q:q.q,val:(state.qEdits[i]!==undefined?state.qEdits[i]:q.def).trim(),idx:i,checked:state._qc[i]!==false})).filter(x=>x.val&&x.checked);
